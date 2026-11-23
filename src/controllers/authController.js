@@ -120,12 +120,12 @@ const getUserAddresses = asyncHandler(async (req, res) => {
     user.addresses = [
       {
         name: user.name || 'Customer',
-        phone: user.phone || '+91 98765 43210',
-        street: user.address || 'Civil Lines, VIP Road',
-        city: user.city || 'Kanpur',
-        state: 'Uttar Pradesh',
-        postalCode: '208001',
-        country: 'India',
+        phone: user.phone || '+974 6691 9155',
+        street: user.address || 'Al-Mirqab Al Jadeed St, Zone 39',
+        city: user.city || 'Doha',
+        state: 'Doha',
+        postalCode: 'Doha',
+        country: 'Qatar',
         type: 'Home',
         isDefault: true,
       },
@@ -142,7 +142,7 @@ const getUserAddresses = asyncHandler(async (req, res) => {
  * @access  Private
  */
 const addUserAddress = asyncHandler(async (req, res) => {
-  const { name, phone, street, city, state, postalCode, country = 'India', type = 'Home', isDefault = false } = req.body;
+  const { name, phone, street, city, state = 'Doha', postalCode = 'Doha', country = 'Qatar', type = 'Home', isDefault = false } = req.body;
   const user = await User.findById(req.user._id);
   if (!user) {
     throw new ApiError(404, 'User account not found');
@@ -164,7 +164,7 @@ const addUserAddress = asyncHandler(async (req, res) => {
     phone: (phone || user.phone || '').trim(),
     street: street.trim(),
     city: city.trim(),
-    state: (state || 'Uttar Pradesh').trim(),
+    state: (state || 'Doha').trim(),
     postalCode: (postalCode || '208001').trim(),
     country: country.trim(),
     type: type || 'Home',
@@ -329,10 +329,10 @@ const addPaymentMethod = asyncHandler(async (req, res) => {
   }
 
   const newMethod = {
-    type: type || 'upi',
+    type: type || 'card',
     handle: handle || '',
-    app: app || 'Google Pay',
-    bank: bank || '',
+    app: app || 'Direct Transfer',
+    bank: bank || 'QNB Qatar',
     cardType: cardType || 'Debit Card',
     brand: brand || 'VISA',
     last4: last4 || '',

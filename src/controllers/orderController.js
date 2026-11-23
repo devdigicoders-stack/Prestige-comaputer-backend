@@ -12,9 +12,9 @@ const asyncHandler = require('../utils/asyncHandler');
  */
 const getEstimatedDeliveryDate = (deliveryMethod = 'standard') => {
   const now = new Date();
-  const daysToAdd = deliveryMethod === 'express' ? 1 : 3;
+  const daysToAdd = deliveryMethod === 'express' ? 1 : 2;
   now.setDate(now.getDate() + daysToAdd);
-  return now.toLocaleDateString('en-IN', {
+  return now.toLocaleDateString('en-US', {
     weekday: 'long',
     year: 'numeric',
     month: 'short',
@@ -30,8 +30,8 @@ const buildInitialTimeline = (deliveryMethod = 'standard') => {
     {
       status: 'Confirmed',
       title: 'Order Confirmed',
-      description: 'Order registered in our system and stock allocated from warehouse.',
-      location: 'Prestige Central Fulfillment',
+      description: 'Order registered in our system and stock allocated from Doha warehouse.',
+      location: 'Prestige Central Fulfillment (Al Mirqab Mall, Doha)',
       timestamp: new Date(),
       completed: true,
       current: true,
@@ -40,7 +40,7 @@ const buildInitialTimeline = (deliveryMethod = 'standard') => {
       status: 'Processing',
       title: 'QC Passed & Packed',
       description: 'Hardware diagnostics passed 100%. Sealed in anti-static tamper-proof packaging.',
-      location: 'Prestige Central Hub',
+      location: 'Prestige Tech Lab (Doha)',
       timestamp: null,
       completed: false,
       current: false,
@@ -48,8 +48,8 @@ const buildInitialTimeline = (deliveryMethod = 'standard') => {
     {
       status: 'Shipped',
       title: 'Shipped & In Transit',
-      description: 'Package handed over to logistics partner.',
-      location: 'Regional Logistics Center',
+      description: 'Package handed over to Prestige Express Dispatch.',
+      location: 'Doha Regional Logistics Hub',
       timestamp: null,
       completed: false,
       current: false,
@@ -58,7 +58,7 @@ const buildInitialTimeline = (deliveryMethod = 'standard') => {
       status: 'Out for Delivery',
       title: 'Out for Delivery',
       description: 'Courier agent will arrive at your shipping address.',
-      location: 'Local Delivery Hub',
+      location: 'Local Qatar Courier Hub',
       timestamp: null,
       completed: false,
       current: false,
@@ -66,7 +66,7 @@ const buildInitialTimeline = (deliveryMethod = 'standard') => {
     {
       status: 'Delivered',
       title: 'Delivered',
-      description: 'Secure delivery with OTP verification.',
+      description: 'Secure doorstep delivery with receipt verification.',
       location: 'Customer Address',
       timestamp: null,
       completed: false,
@@ -86,11 +86,13 @@ const createOrder = asyncHandler(async (req, res) => {
     customer,
     shippingAddress,
     deliveryMethod = 'standard',
-    paymentMethod = 'UPI',
+    paymentMethod = 'Credit / Debit Card',
     itemsPrice,
     taxPrice = 0,
     shippingPrice = 0,
     discountPrice = 0,
+    couponCode = '',
+    coupon = null,
     totalPrice,
     notes = '',
   } = req.body;
@@ -102,18 +104,18 @@ const createOrder = asyncHandler(async (req, res) => {
   // Fallback customer details from user or shipping address
   const customerInfo = {
     name: customer?.name || shippingAddress?.name || req.user?.name || 'Customer',
-    email: customer?.email || shippingAddress?.email || req.user?.email || 'customer@prestigecomputers.in',
-    phone: customer?.phone || shippingAddress?.phone || req.user?.phone || '+91 98765 43210',
+    email: customer?.email || shippingAddress?.email || req.user?.email || 'info@pcsdoha.net',
+    phone: customer?.phone || shippingAddress?.phone || req.user?.phone || '+974 6691 9155',
   };
 
   const cleanShippingAddress = {
     name: shippingAddress?.name || customerInfo.name,
     phone: shippingAddress?.phone || customerInfo.phone,
-    street: shippingAddress?.street || shippingAddress?.address || 'Street Address',
-    city: shippingAddress?.city || 'Kanpur',
-    state: shippingAddress?.state || 'Uttar Pradesh',
-    postalCode: shippingAddress?.postalCode || shippingAddress?.pincode || '208025',
-    country: shippingAddress?.country || 'India',
+    street: shippingAddress?.street || shippingAddress?.address || 'Street Address, Doha',
+    city: shippingAddress?.city || 'Doha',
+    state: shippingAddress?.state || 'Doha',
+    postalCode: shippingAddress?.postalCode || shippingAddress?.pincode || '',
+    country: shippingAddress?.country || 'Qatar',
     addressType: shippingAddress?.type || shippingAddress?.addressType || 'Home',
   };
 
@@ -195,12 +197,35 @@ const createOrder = asyncHandler(async (req, res) => {
     processedItems.push(itemData);
   }
 
-  // Calculate pricing
+  // Calculate pricing (Standard: Free, Express Same-Day: 25 QAR)
   const calcItemsPrice = itemsPrice !== undefined ? Number(itemsPrice) : processedItems.reduce((acc, it) => acc + it.price * it.quantity, 0);
-  const calcShippingPrice = shippingPrice !== undefined ? Number(shippingPrice) : (deliveryMethod === 'express' ? 199 : 0);
+  const calcShippingPrice = shippingPrice !== undefined ? Number(shippingPrice) : (deliveryMethod === 'express' ? 25 : 0);
   const calcTotalPrice = totalPrice !== undefined ? Number(totalPrice) : Math.max(0, calcItemsPrice + calcShippingPrice - Number(discountPrice));
 
-  const isPrepaid = paymentMethod !== 'COD' && paymentMethod !== 'Cash on Delivery';
+  const isPrepaid = paymentMethod !== 'COD' && paymentMethod !== 'Cash on Delivery' && paymentMethod !== 'POS Terminal' && paymentMethod !== 'Showroom Pickup & Pay';
+
+  // Verify and increment coupon usage if a promo code was applied
+  let appliedCode = (couponCode || coupon?.code || '').trim().toUpperCase();
+  let couponDetails = null;
+
+  if (appliedCode) {
+    try {
+      const foundCoupon = await Coupon.findOne({ code: appliedCode });
+      if (foundCoupon) {
+        couponDetails = {
+          code: foundCoupon.code,
+          discountType: foundCoupon.discountType,
+          discountValue: foundCoupon.discountValue,
+          description: foundCoupon.description,
+        };
+        // Safely increment coupon used count
+        foundCoupon.usedCount = (foundCoupon.usedCount || 0) + 1;
+        await foundCoupon.save();
+      }
+    } catch (couponErr) {
+      console.warn('Coupon usage tracking error:', couponErr.message);
+    }
+  }
 
   const order = await Order.create({
     orderNumber,
@@ -216,8 +241,10 @@ const createOrder = asyncHandler(async (req, res) => {
     taxPrice: Number(taxPrice) || 0,
     shippingPrice: calcShippingPrice,
     discountPrice: Number(discountPrice) || 0,
+    couponCode: appliedCode,
+    coupon: couponDetails,
     totalPrice: calcTotalPrice,
-    courier: req.body.courier || '',
+    courier: req.body.courier || (deliveryMethod === 'pickup' ? 'Self Collection' : 'Prestige Express Logistics (Qatar)'),
     trackingNumber: req.body.trackingNumber || '',
     notes,
     isPaid: isPrepaid,
@@ -232,17 +259,20 @@ const createOrder = asyncHandler(async (req, res) => {
     const txnId = `TXN-${rawDigits.slice(-5) || Math.floor(10000 + Math.random() * 90000)}`;
     const isCod = !isPrepaid;
 
-    let mappedMethod = 'UPI';
-    let methodDetail = 'UPI Verified';
-    if (isCod) {
-      mappedMethod = 'Cash / POS';
-      methodDetail = 'Cash on Delivery';
-    } else if (paymentMethod?.toLowerCase().includes('card')) {
-      mappedMethod = 'Credit Card';
-      methodDetail = 'Card Verified';
-    } else if (paymentMethod?.toLowerCase().includes('netbanking')) {
-      mappedMethod = 'NetBanking';
-      methodDetail = 'NetBanking Verified';
+    let mappedMethod = 'Credit / Debit Card';
+    let methodDetail = 'Visa / Mastercard';
+    if (paymentMethod === 'Cash on Delivery' || paymentMethod === 'COD') {
+      mappedMethod = 'Cash on Delivery';
+      methodDetail = 'Cash on Doorstep Delivery';
+    } else if (paymentMethod?.toLowerCase().includes('pos')) {
+      mappedMethod = 'POS Terminal';
+      methodDetail = 'Wireless POS Card Terminal';
+    } else if (paymentMethod?.toLowerCase().includes('qnb') || paymentMethod?.toLowerCase().includes('bank')) {
+      mappedMethod = 'QNB Transfer';
+      methodDetail = 'Qatar National Bank Direct Transfer';
+    } else if (paymentMethod?.toLowerCase().includes('pickup')) {
+      mappedMethod = 'Showroom Collection';
+      methodDetail = 'Al-Mirqab Mall Showroom';
     }
 
     await Payment.create({

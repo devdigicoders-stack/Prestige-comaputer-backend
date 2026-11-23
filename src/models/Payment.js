@@ -61,8 +61,7 @@ const paymentSchema = new mongoose.Schema(
     },
     method: {
       type: String,
-      enum: ['Credit Card', 'Debit Card', 'UPI', 'NetBanking', 'Cash / POS', 'EMI', 'Wallets', 'Cash on Delivery'],
-      default: 'UPI',
+      default: 'Credit / Debit Card',
     },
     methodDetail: {
       type: String,
@@ -76,7 +75,7 @@ const paymentSchema = new mongoose.Schema(
     },
     currency: {
       type: String,
-      default: 'INR',
+      default: 'QAR',
     },
     status: {
       type: String,

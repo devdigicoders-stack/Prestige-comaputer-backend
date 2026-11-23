@@ -15,7 +15,7 @@ const {
   updateRentalPlan,
   deleteRentalPlan,
 } = require('../controllers/rentalPlanController');
-const { protect, authorize } = require('../middlewares/authMiddleware');
+const { protect, authorize, optionalProtect } = require('../middlewares/authMiddleware');
 
 // Public plan route
 router.get('/plans', getPublicRentalPlans);
@@ -26,8 +26,8 @@ router.post('/admin/plans', protect, authorize('admin'), createRentalPlan);
 router.put('/admin/plans/:id', protect, authorize('admin'), updateRentalPlan);
 router.delete('/admin/plans/:id', protect, authorize('admin'), deleteRentalPlan);
 
-// Customer authenticated routes
-router.post('/', protect, createRentalRequest);
+// Customer rental routes (optionalProtect allows both logged-in users and guest bookings)
+router.post('/', optionalProtect, createRentalRequest);
 router.get('/my-rentals', protect, getMyRentals);
 router.get('/:id', protect, getRentalById);
 

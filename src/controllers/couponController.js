@@ -4,7 +4,7 @@ const ApiError = require('../utils/apiError');
 const ApiResponse = require('../utils/apiResponse');
 
 /**
- * Seed default store coupons if collection is empty
+ * Seed default store coupons if collection is empty, and auto-sanitize legacy Indian amounts to Qatar Riyals
  */
 const seedInitialCoupons = async () => {
   try {
@@ -16,18 +16,18 @@ const seedInitialCoupons = async () => {
           description: '10% Instant Discount on all Laptops, Desktops and Accessories',
           discountType: 'percentage',
           discountValue: 10,
-          minOrderAmount: 10000,
-          maxDiscountAmount: 5000,
+          minOrderAmount: 200,
+          maxDiscountAmount: 500,
           usageLimit: 1000,
           usedCount: 42,
           isActive: true,
         },
         {
           code: 'FIRSTBUY',
-          description: 'Flat ₹1,000 Off on your first order at Prestige Computers',
+          description: 'Flat 100 QAR Off on your first order at Prestige Computers',
           discountType: 'flat',
-          discountValue: 1000,
-          minOrderAmount: 15000,
+          discountValue: 100,
+          minOrderAmount: 500,
           maxDiscountAmount: null,
           usageLimit: 500,
           usedCount: 28,
@@ -35,10 +35,10 @@ const seedInitialCoupons = async () => {
         },
         {
           code: 'FREESHIP',
-          description: '100% Free Shipping on all orders across India',
+          description: '100% Free Express Delivery on all orders across Qatar',
           discountType: 'free_shipping',
           discountValue: 0,
-          minOrderAmount: 5000,
+          minOrderAmount: 150,
           maxDiscountAmount: null,
           usageLimit: null,
           usedCount: 89,
@@ -46,17 +46,48 @@ const seedInitialCoupons = async () => {
         },
         {
           code: 'GAMING2026',
-          description: 'Flat ₹2,500 Off on high-performance RTX Gaming Rigs & Desktops',
+          description: 'Flat 250 QAR Off on high-performance RTX Gaming Rigs & Desktops',
           discountType: 'flat',
-          discountValue: 2500,
-          minOrderAmount: 50000,
+          discountValue: 250,
+          minOrderAmount: 2000,
           maxDiscountAmount: null,
           usageLimit: 200,
           usedCount: 15,
           isActive: true,
         },
       ]);
-      console.log('Default coupons seeded successfully.');
+      console.log('Default Qatar coupons seeded successfully.');
+    } else {
+      // Auto-sanitize existing database documents from legacy Indian INR values to Qatar Riyals (QAR)
+      const legacyFirstbuy = await Coupon.findOne({ code: 'FIRSTBUY', minOrderAmount: { $gt: 1000 } });
+      if (legacyFirstbuy) {
+        legacyFirstbuy.description = 'Flat 100 QAR Off on your first order at Prestige Computers';
+        legacyFirstbuy.discountValue = 100;
+        legacyFirstbuy.minOrderAmount = 500;
+        await legacyFirstbuy.save();
+      }
+
+      const legacyFreeship = await Coupon.findOne({ code: 'FREESHIP', description: { $regex: /India/i } });
+      if (legacyFreeship) {
+        legacyFreeship.description = '100% Free Express Delivery on all orders across Qatar';
+        legacyFreeship.minOrderAmount = 150;
+        await legacyFreeship.save();
+      }
+
+      const legacyGaming = await Coupon.findOne({ code: 'GAMING2026', minOrderAmount: { $gt: 5000 } });
+      if (legacyGaming) {
+        legacyGaming.description = 'Flat 250 QAR Off on high-performance RTX Gaming Rigs & Desktops';
+        legacyGaming.discountValue = 250;
+        legacyGaming.minOrderAmount = 2000;
+        await legacyGaming.save();
+      }
+
+      const legacyPrestige = await Coupon.findOne({ code: 'PRESTIGE10', minOrderAmount: { $gt: 2000 } });
+      if (legacyPrestige) {
+        legacyPrestige.minOrderAmount = 200;
+        legacyPrestige.maxDiscountAmount = 500;
+        await legacyPrestige.save();
+      }
     }
   } catch (err) {
     console.warn('Initial coupons seed check:', err.message);
@@ -65,6 +96,27 @@ const seedInitialCoupons = async () => {
 
 // Run seed on initialization
 seedInitialCoupons();
+
+/**
+ * @desc    Get all active public coupons for storefront cart & checkout
+ * @route   GET /api/v1/coupons/active
+ * @access  Public
+ */
+exports.getActiveCoupons = asyncHandler(async (req, res, next) => {
+  const now = new Date();
+  const coupons = await Coupon.find({
+    isActive: true,
+    $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }],
+    $or: [{ startDate: null }, { startDate: { $lte: now } }],
+  })
+    .select('code description discountType discountValue minOrderAmount maxDiscountAmount expiryDate usedCount usageLimit')
+    .sort({ createdAt: -1 })
+    .limit(10);
+
+  return res.status(200).json(
+    new ApiResponse(200, coupons, 'Active coupons retrieved successfully')
+  );
+});
 
 /**
  * @desc    Validate a coupon code at checkout
@@ -114,7 +166,7 @@ exports.validateCoupon = asyncHandler(async (req, res, next) => {
   if (coupon.minOrderAmount && totalNum < coupon.minOrderAmount) {
     return next(
       new ApiError(
-        `Minimum order amount of ₹${coupon.minOrderAmount.toLocaleString('en-IN')} is required to apply "${coupon.code}". (Current cart: ₹${totalNum.toLocaleString('en-IN')})`,
+        `Minimum order amount of QAR ${coupon.minOrderAmount.toLocaleString()} is required to apply "${coupon.code}". (Current cart: QAR ${totalNum.toLocaleString()})`,
         400
       )
     );
@@ -153,7 +205,7 @@ exports.validateCoupon = asyncHandler(async (req, res, next) => {
       `Coupon "${coupon.code}" applied successfully! You save ${
         isFreeShipping
           ? 'on delivery charges'
-          : `₹${discountAmount.toLocaleString('en-IN')}`
+          : `QAR ${discountAmount.toLocaleString()}`
       }.`
     )
   );

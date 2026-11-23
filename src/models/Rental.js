@@ -11,7 +11,7 @@ const rentalSchema = new mongoose.Schema(
     user: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
-      required: true,
+      required: false,
     },
     product: {
       type: mongoose.Schema.Types.ObjectId,
@@ -68,9 +68,10 @@ const rentalSchema = new mongoose.Schema(
       email: { type: String, default: '' },
       phone: { type: String, default: '' },
       address: { type: String, default: '' },
-      city: { type: String, default: 'Kanpur' },
-      state: { type: String, default: 'Uttar Pradesh' },
-      postalCode: { type: String, default: '208001' },
+      city: { type: String, default: 'Doha' },
+      state: { type: String, default: 'Doha' },
+      postalCode: { type: String, default: 'Doha' },
+      country: { type: String, default: 'Qatar' },
     },
     kycStatus: {
       type: String,
@@ -78,7 +79,7 @@ const rentalSchema = new mongoose.Schema(
       default: 'pending',
     },
     kycDetails: {
-      documentType: { type: String, default: 'Aadhaar Card' },
+      documentType: { type: String, default: 'Qatar ID (QID)' },
       documentNumber: { type: String, default: '' },
       purpose: { type: String, default: 'Personal Use' },
       documentFile: { type: String, default: '' },

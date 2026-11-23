@@ -59,10 +59,10 @@ const createRentalRequest = asyncHandler(async (req, res) => {
     name: customer?.name || req.user?.name || 'Customer',
     email: customer?.email || req.user?.email || '',
     phone: customer?.phone || req.user?.phone || req.user?.mobile || '',
-    address: customer?.address || customer?.street || 'Kanpur',
-    city: customer?.city || 'Kanpur',
-    state: customer?.state || 'Uttar Pradesh',
-    postalCode: customer?.postalCode || '208001',
+    address: customer?.address || customer?.street || 'Doha',
+    city: customer?.city || 'Doha',
+    state: customer?.state || 'Doha',
+    postalCode: customer?.postalCode || 'Doha',
   };
 
   // Find product if ID provided
@@ -94,7 +94,7 @@ const createRentalRequest = asyncHandler(async (req, res) => {
 
   const rental = await Rental.create({
     rentalId,
-    user: req.user._id,
+    user: req.user ? req.user._id : null,
     product: validProductObjId,
     productSnapshot,
     tenureType,
@@ -109,7 +109,7 @@ const createRentalRequest = asyncHandler(async (req, res) => {
     paymentMethod,
     kycStatus: 'pending',
     kycDetails: {
-      documentType: kycDetails?.documentType || 'Aadhaar Card',
+      documentType: kycDetails?.documentType || 'Qatar ID (QID)',
       documentNumber: kycDetails?.documentNumber || 'Verified ID',
       purpose: kycDetails?.purpose || 'Personal / Professional Work',
       documentFile: kycDetails?.documentFile || '',
@@ -119,7 +119,7 @@ const createRentalRequest = asyncHandler(async (req, res) => {
       {
         status: 'pending',
         title: 'Application Submitted',
-        description: 'Rental booking registered. KYC verification initiated by Kanpur fulfillment team.',
+        description: 'Rental booking registered. KYC verification initiated by Prestige Doha fulfillment team.',
         timestamp: new Date(),
       },
     ],
@@ -128,10 +128,10 @@ const createRentalRequest = asyncHandler(async (req, res) => {
   // Automatically record payment entry for Rental Fee & Security Deposit
   try {
     let paymentGatewayMethod = 'Cash on Delivery';
-    if (paymentMethod.toLowerCase().includes('online') || paymentMethod.toLowerCase().includes('upi')) {
-      paymentGatewayMethod = 'UPI';
-    } else if (paymentMethod.toLowerCase().includes('corporate')) {
-      paymentGatewayMethod = 'NetBanking';
+    if (paymentMethod.toLowerCase().includes('online') || paymentMethod.toLowerCase().includes('card')) {
+      paymentGatewayMethod = 'Credit / Debit Card';
+    } else if (paymentMethod.toLowerCase().includes('corporate') || paymentMethod.toLowerCase().includes('bank')) {
+      paymentGatewayMethod = 'QNB Bank Transfer';
     }
 
     await Payment.create({
@@ -140,16 +140,16 @@ const createRentalRequest = asyncHandler(async (req, res) => {
       referenceId: rentalId,
       category: 'Rental Fee',
       rental: rental._id,
-      user: req.user._id,
+      user: req.user ? req.user._id : null,
       customer: {
         name: customerInfo.name,
-        email: customerInfo.email,
+        email: customerInfo.email || 'customer@pcsdoha.net',
         phone: customerInfo.phone,
       },
       method: paymentGatewayMethod,
-      methodDetail: `${paymentMethod} (1st Mo: ₹${initialRent} + Deposit: ₹${deposit})`,
+      methodDetail: `${paymentMethod} (1st Mo: QAR ${initialRent} + Deposit: QAR ${deposit})`,
       amount: initialRent + deposit,
-      currency: 'INR',
+      currency: 'QAR',
       status: paymentGatewayMethod === 'Cash on Delivery' ? 'Pending' : 'Completed',
       notes: `Rental Agreement #${rentalId} (${parsedDuration} Months Lease)`,
       paidAt: paymentGatewayMethod === 'Cash on Delivery' ? null : new Date(),

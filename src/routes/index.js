@@ -14,6 +14,8 @@ const blogRoutes = require('./blogRoutes');
 const uploadRoutes = require('./uploadRoutes');
 const enquiryRoutes = require('./enquiryRoutes');
 const couponRoutes = require('./couponRoutes');
+const flyerRoutes = require('./flyerRoutes');
+const policyRoutes = require('./policyRoutes');
 const dashboardRoutes = require('./dashboardRoutes');
 const reportRoutes = require('./reportRoutes');
 
@@ -24,6 +26,7 @@ router.use('/auth', authRoutes);
 router.use('/admin/auth', adminAuthRoutes);
 router.use('/products', productRoutes);
 router.use('/categories', categoryRoutes);
+router.use('/flyers', flyerRoutes);
 router.use('/orders', orderRoutes);
 router.use('/rentals', rentalRoutes);
 router.use('/customers', customerRoutes);
@@ -33,5 +36,6 @@ router.use('/blogs', blogRoutes);
 router.use('/upload', uploadRoutes);
 router.use('/enquiries', enquiryRoutes);
 router.use('/coupons', couponRoutes);
+router.use('/policies', policyRoutes);
 
 module.exports = router;

@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const {
   validateCoupon,
+  getActiveCoupons,
   getAllCoupons,
   getCouponById,
   createCoupon,
@@ -11,7 +12,8 @@ const {
 } = require('../controllers/couponController');
 const { protect, authorize } = require('../middlewares/authMiddleware');
 
-// Public route to validate coupons at checkout
+// Public route to get active coupons & validate at checkout
+router.get('/active', getActiveCoupons);
 router.post('/validate', validateCoupon);
 
 // Admin & Manager protected routes

@@ -44,6 +44,7 @@ if (process.env.NODE_ENV !== 'production') {
 
 // Static folder for uploaded files (product images, receipts, etc.)
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
+app.use('/banner', express.static(path.join(__dirname, '../uploads/banner')));
 
 // ========================
 // Base Health Check
