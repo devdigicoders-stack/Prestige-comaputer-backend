@@ -234,6 +234,12 @@ const productSchema = new mongoose.Schema(
         trim: true,
       },
     ],
+    // Weekly Offer Fields
+    offerName: { type: String, default: '' },
+    offerPrice: { type: Number, default: null },
+    offerValidTill: { type: Date, default: null },
+    offerActive: { type: Boolean, default: false },
+
     isFeatured: {
       type: Boolean,
       default: false,
