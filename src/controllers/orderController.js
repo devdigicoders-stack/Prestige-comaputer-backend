@@ -292,7 +292,7 @@ const createOrder = asyncHandler(async (req, res) => {
       method: mappedMethod,
       methodDetail,
       amount: calcTotalPrice,
-      currency: 'INR',
+      currency: 'QAR',
       status: isPrepaid ? 'Completed' : 'Pending',
       notes,
       paidAt: isPrepaid ? new Date() : null,
@@ -458,7 +458,7 @@ const trackOrderPublic = asyncHandler(async (req, res) => {
       payment: {
         method: order.paymentMethod,
         status: order.paymentStatus === 'Paid' ? 'Paid Verified' : order.paymentStatus,
-        amount: `₹${Number(order.totalPrice).toLocaleString('en-IN')}`,
+        amount: `QAR ${Number(order.totalPrice).toLocaleString('en-US')}`,
         rawAmount: order.totalPrice,
       },
       pricing: {
@@ -471,7 +471,7 @@ const trackOrderPublic = asyncHandler(async (req, res) => {
         id: it.productId || it.product,
         name: it.name,
         specs: typeof it.specs === 'string' ? it.specs : (it.specs?.cpu ? `${it.specs.cpu} | ${it.specs.ram}` : ''),
-        price: `₹${Number(it.price).toLocaleString('en-IN')}`,
+        price: `QAR ${Number(it.price).toLocaleString('en-US')}`,
         rawPrice: it.price,
         qty: it.quantity,
         image: it.image,

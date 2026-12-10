@@ -260,7 +260,7 @@ const getDashboardStats = asyncHandler(async (req, res) => {
     activitiesList.push({
       id: `ord-${ord._id}`,
       type: 'order',
-      title: `New order #${ordNum} - ${custName} (₹${Math.round(amount).toLocaleString('en-IN')})`,
+      title: `New order #${ordNum} - ${custName} (QAR ${Math.round(amount).toLocaleString('en-US')})`,
       time: formatRelativeTime(ord.createdAt),
       rawTime: new Date(ord.createdAt).getTime(),
     });
@@ -293,7 +293,7 @@ const getDashboardStats = asyncHandler(async (req, res) => {
     activitiesList.push({
       id: `pay-${pay._id}`,
       type: 'payment',
-      title: `Payment received: ₹${Math.round(pay.amount || 0).toLocaleString('en-IN')} via ${pay.method || 'UPI'}`,
+      title: `Payment received: QAR ${Math.round(pay.amount || 0).toLocaleString('en-US')} via ${pay.method || 'Card'}`,
       time: formatRelativeTime(pay.createdAt),
       rawTime: new Date(pay.createdAt).getTime(),
     });
@@ -445,14 +445,14 @@ const getReportsAnalytics = asyncHandler(async (req, res) => {
   const kpis = [
     {
       label: 'Gross Revenue',
-      value: `₹${Math.round(effectiveGrossRev).toLocaleString('en-IN')}`,
+      value: `QAR ${Math.round(effectiveGrossRev).toLocaleString('en-US')}`,
       rawValue: effectiveGrossRev,
       growth: calcGrowth(currGrossRev, prevGrossRev),
       icon: 'CreditCardIcon',
     },
     {
       label: 'Avg. Order Value',
-      value: `₹${Math.round(currAov).toLocaleString('en-IN')}`,
+      value: `QAR ${Math.round(currAov).toLocaleString('en-US')}`,
       rawValue: currAov,
       growth: calcGrowth(currAov, prevAov),
       icon: 'CartIcon',

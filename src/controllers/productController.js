@@ -428,7 +428,7 @@ const createProduct = asyncHandler(async (req, res) => {
     if (payload.rentPerMonth !== undefined) {
       payload.rentPerMonth = Math.max(0, Number(payload.rentPerMonth) || 0);
       if (payload.rentPerMonth > 0 && (!payload.rentPrice || !payload.rentPrice.trim())) {
-        payload.rentPrice = `₹${payload.rentPerMonth.toLocaleString('en-IN')}/mo`;
+        payload.rentPrice = `QAR ${payload.rentPerMonth.toLocaleString('en-US')}/mo`;
       }
     }
     if (payload.deposit !== undefined) {
@@ -581,7 +581,7 @@ const updateProduct = asyncHandler(async (req, res) => {
     if (payload.rentPerMonth !== undefined) {
       payload.rentPerMonth = Math.max(0, Number(payload.rentPerMonth) || 0);
       if (payload.rentPerMonth > 0 && (!payload.rentPrice || !payload.rentPrice.trim())) {
-        payload.rentPrice = `₹${payload.rentPerMonth.toLocaleString('en-IN')}/mo`;
+        payload.rentPrice = `QAR ${payload.rentPerMonth.toLocaleString('en-US')}/mo`;
       }
     }
     if (payload.deposit !== undefined) {
