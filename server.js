@@ -7,7 +7,6 @@ const app = require('./src/app');
 const connectDB = require('./src/config/db');
 const seedAdmin = require('./src/utils/seedAdmin');
 const seedCategories = require('./src/utils/seedCategories');
-const seedProducts = require('./src/utils/seedProducts');
 const cron = require('node-cron');
 const { expireOffers } = require('./src/controllers/offerController');
 
@@ -19,7 +18,6 @@ const startServer = async () => {
     await connectDB();
     await seedAdmin();
     await seedCategories();
-    await seedProducts();
     app.listen(PORT, () => {
       console.log(`===============================================`);
       console.log(`🚀 Prestige Computers API Server Running`);

@@ -1,70 +1,29 @@
 const path = require('path');
 const fs = require('fs');
 const Flyer = require('../models/Flyer');
+const Product = require('../models/Product');
 const ApiResponse = require('../utils/apiResponse');
 const ApiError = require('../utils/apiError');
 const asyncHandler = require('../utils/asyncHandler');
 
-// Initial seed flyers matching the 3 pillars of Prestige Computers
-const DEFAULT_FLYERS = [
-  {
-    title: 'Gaming Flier — Issue 01',
-    titleAr: 'نشرة أجهزة الألعاب — العدد 01',
-    issueNumber: 'Issue 01',
-    category: 'Gaming Division',
-    categoryAr: 'قسم الألعاب الاحترافية',
-    categorySlug: 'gaming',
-    dateBadge: 'Valid This Week',
-    dateBadgeAr: 'ساري هذا الأسبوع',
-    productCount: '48 Products Inside',
-    productCountAr: '48 منتج متوفر بالنشرة',
-    accentColor: '#dc1414',
-    bgBorder: '#fca5a5',
-    coverImage: '/banner/product.png',
-    link: '/products?category=gaming',
-    whatsappMessage: 'Hi Prestige Computers, I want to inquire about the Weekly Gaming Flier deals at Al Mirqab Mall.',
-    isActive: true,
-    sortOrder: 1,
-  },
-  {
-    title: 'Business Flier — Issue 02',
-    titleAr: 'نشرة أجهزة الشركات — العدد 02',
-    issueNumber: 'Issue 02',
-    category: 'Business & Workstations',
-    categoryAr: 'حلول الأعمال والمؤسسات',
-    categorySlug: 'business',
-    dateBadge: 'Corporate & Retail',
-    dateBadgeAr: 'للشركات والأفراد',
-    productCount: '52 Products Inside',
-    productCountAr: '52 منتج متوفر بالنشرة',
-    accentColor: '#2563eb',
-    bgBorder: '#93c5fd',
-    coverImage: '/banner/storefront.png',
-    link: '/products?category=business',
-    whatsappMessage: 'Hi Prestige Computers, I want to inquire about the Weekly Business & Workstations Flier.',
-    isActive: true,
-    sortOrder: 2,
-  },
-  {
-    title: 'Pre-Owned Flier — Issue 03',
-    titleAr: 'نشرة الأجهزة المستعملة — العدد 03',
-    issueNumber: 'Issue 03',
-    category: 'Genuine Certified Deals',
-    categoryAr: 'أجهزة مفحوصة ومضمونة',
-    categorySlug: 'pre-owned',
-    dateBadge: 'Limited Stock',
-    dateBadgeAr: 'كميات محدودة',
-    productCount: '44 Products Inside',
-    productCountAr: '44 منتج متوفر بالنشرة',
-    accentColor: '#059669',
-    bgBorder: '#6ee7b7',
-    coverImage: '/banner/about.png',
-    link: '/products?category=pre-owned',
-    whatsappMessage: 'Hi Prestige Computers, I am inquiring about the Genuine Pre-Owned Flier inventory.',
-    isActive: true,
-    sortOrder: 3,
-  },
-];
+const parseQatarDate = (value, endOfDay = false) => {
+  if (!value) return null;
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const parsed = new Date(
+    dateOnly
+      ? `${value}T${endOfDay ? '23:59:59.999' : '00:00:00'}+03:00`
+      : value
+  );
+  if (Number.isNaN(parsed.getTime())) {
+    throw new ApiError(400, 'Campaign dates must be valid dates');
+  }
+  return parsed;
+};
+
+const normalizeProductSkus = (value) => {
+  const skus = Array.isArray(value) ? value : String(value || '').split(',');
+  return [...new Set(skus.map((sku) => sku.trim()).filter(Boolean))];
+};
 
 /**
  * @desc    Get all flyers (public gets active, admin gets all)
@@ -74,20 +33,15 @@ const DEFAULT_FLYERS = [
 const getFlyers = asyncHandler(async (req, res) => {
   const { all, category, search } = req.query;
 
-  // Auto-seed if database collection is empty
-  const count = await Flyer.countDocuments();
-  if (count === 0) {
-    try {
-      await Flyer.insertMany(DEFAULT_FLYERS);
-    } catch (e) {
-      console.warn('Flyer auto-seed warning:', e.message);
-    }
-  }
-
   const query = {};
 
   if (all !== 'true') {
     query.isActive = true;
+    const now = new Date();
+    query.$and = [
+      { validUntil: { $gte: now } },
+      { $or: [{ validFrom: null }, { validFrom: { $exists: false } }, { validFrom: { $lte: now } }] },
+    ];
   }
 
   if (category && category !== 'All') {
@@ -96,12 +50,15 @@ const getFlyers = asyncHandler(async (req, res) => {
 
   if (search) {
     const searchRegex = new RegExp(search.trim(), 'i');
-    query.$or = [
-      { title: searchRegex },
-      { titleAr: searchRegex },
-      { category: searchRegex },
-      { issueNumber: searchRegex },
-    ];
+    const searchPredicate = {
+      $or: [
+        { title: searchRegex },
+        { titleAr: searchRegex },
+        { category: searchRegex },
+        { issueNumber: searchRegex },
+      ],
+    };
+    query.$and = query.$and ? [...query.$and, searchPredicate] : [searchPredicate];
   }
 
   const flyers = await Flyer.find(query).sort({ sortOrder: 1, createdAt: -1 });
@@ -143,6 +100,15 @@ const getFlyerById = asyncHandler(async (req, res) => {
   const doc = flyer.toObject ? flyer.toObject() : { ...flyer };
   const now = new Date();
   const validUntilDate = doc.validUntil ? new Date(doc.validUntil) : null;
+  const validFromDate = doc.validFrom ? new Date(doc.validFrom) : null;
+  if (
+    !doc.isActive ||
+    !validUntilDate ||
+    validUntilDate < now ||
+    (validFromDate && validFromDate > now)
+  ) {
+    throw new ApiError(404, 'Active flyer not found');
+  }
   const isExpired = Boolean(validUntilDate && validUntilDate < now);
   const daysLeft = validUntilDate
     ? Math.ceil((validUntilDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
@@ -166,22 +132,23 @@ const createFlyer = asyncHandler(async (req, res) => {
   const {
     title,
     titleAr,
+    subtitle,
+    subtitleAr,
     issueNumber,
     category,
     categoryAr,
     categorySlug,
-    dateBadge,
-    dateBadgeAr,
-    productCount,
-    productCountAr,
     accentColor,
     bgBorder,
     pdfUrl,
     link,
+    productSkus,
+    coverImageAr,
     whatsappMessage,
     isActive,
     sortOrder,
     validUntil,
+    validFrom,
   } = req.body;
 
   if (!title) {
@@ -193,34 +160,48 @@ const createFlyer = asyncHandler(async (req, res) => {
     coverImage = `/uploads/${req.file.filename}`;
   }
 
-  let parsedValidUntil = null;
-  if (validUntil) {
-    const d = new Date(validUntil);
-    if (!isNaN(d.getTime())) {
-      parsedValidUntil = d;
+  if (!validUntil) {
+    throw new ApiError(400, 'Campaign expiry date is required');
+  }
+  const parsedValidUntil = parseQatarDate(validUntil, true);
+  const parsedValidFrom = parseQatarDate(validFrom, false);
+  if (parsedValidFrom && parsedValidFrom > parsedValidUntil) {
+    throw new ApiError(400, 'Campaign start date must be on or before its expiry date');
+  }
+  const normalizedSkus = normalizeProductSkus(productSkus);
+  if (normalizedSkus.length) {
+    const activeProducts = await Product.countDocuments({
+      sku: { $in: normalizedSkus },
+      status: 'Active',
+      stock: { $gt: 0 },
+      type: { $ne: 'Rent Only' },
+    });
+    if (activeProducts !== normalizedSkus.length) {
+      throw new ApiError(400, 'Every campaign SKU must identify an active, in-stock product');
     }
   }
 
   const flyer = await Flyer.create({
     title,
     titleAr: titleAr || '',
+    subtitle: subtitle || '',
+    subtitleAr: subtitleAr || '',
     issueNumber: issueNumber || 'Issue 01',
     category: category || 'Gaming Division',
     categoryAr: categoryAr || '',
     categorySlug: (categorySlug || (category ? category.toLowerCase().split(' ')[0] : 'gaming')),
-    dateBadge: dateBadge || 'Valid This Week',
-    dateBadgeAr: dateBadgeAr || 'ساري هذا الأسبوع',
-    productCount: productCount || '48 Products Inside',
-    productCountAr: productCountAr || '48 منتج متوفر بالنشرة',
-    accentColor: accentColor || '#dc1414',
+    accentColor: accentColor || '#C51630',
     bgBorder: bgBorder || '#fca5a5',
     coverImage,
+    coverImageAr: coverImageAr || '',
     pdfUrl: pdfUrl || '',
-    link: link || '/products?category=gaming',
-    whatsappMessage: whatsappMessage || 'Hi Prestige Computers, please send me details about this weekly flyer.',
+    link: link || '/products',
+    productSkus: normalizedSkus,
+    whatsappMessage: whatsappMessage || 'Hi Prestige Computers, I want information about this campaign.',
     isActive: isActive !== undefined ? (isActive === 'true' || isActive === true) : true,
     sortOrder: sortOrder ? Number(sortOrder) : 0,
     validUntil: parsedValidUntil,
+    validFrom: parsedValidFrom,
   });
 
   return res.status(201).json(new ApiResponse(201, flyer, 'Flyer created successfully'));
@@ -250,11 +231,36 @@ const updateFlyer = asyncHandler(async (req, res) => {
     updateData.sortOrder = Number(updateData.sortOrder);
   }
   if (updateData.validUntil !== undefined) {
-    if (!updateData.validUntil || updateData.validUntil === '' || updateData.validUntil === 'null') {
-      updateData.validUntil = null;
-    } else {
-      const d = new Date(updateData.validUntil);
-      updateData.validUntil = isNaN(d.getTime()) ? null : d;
+    if (!updateData.validUntil || updateData.validUntil === 'null') {
+      throw new ApiError(400, 'Campaign expiry date is required');
+    }
+    updateData.validUntil = parseQatarDate(updateData.validUntil, true);
+  }
+  if (updateData.validFrom !== undefined) {
+    updateData.validFrom =
+      !updateData.validFrom || updateData.validFrom === 'null'
+        ? null
+        : parseQatarDate(updateData.validFrom, false);
+  }
+  if (updateData.productSkus !== undefined) {
+    updateData.productSkus = normalizeProductSkus(updateData.productSkus);
+    if (updateData.productSkus.length) {
+      const activeProducts = await Product.countDocuments({
+        sku: { $in: updateData.productSkus },
+        status: 'Active',
+        stock: { $gt: 0 },
+        type: { $ne: 'Rent Only' },
+      });
+      if (activeProducts !== updateData.productSkus.length) {
+        throw new ApiError(400, 'Every campaign SKU must identify an active, in-stock product');
+      }
+    }
+    const effectiveValidFrom =
+      updateData.validFrom === undefined ? flyer.validFrom : updateData.validFrom;
+    const effectiveValidUntil =
+      updateData.validUntil === undefined ? flyer.validUntil : updateData.validUntil;
+    if (effectiveValidFrom && effectiveValidUntil && effectiveValidFrom > effectiveValidUntil) {
+      throw new ApiError(400, 'Campaign start date must be on or before its expiry date');
     }
   }
 
@@ -278,9 +284,8 @@ const renewFlyer = asyncHandler(async (req, res) => {
   }
 
   const days = req.body.days ? Number(req.body.days) : 7;
-  const newDate = new Date();
-  newDate.setDate(newDate.getDate() + days);
-  newDate.setHours(23, 59, 59, 999);
+  const newDate = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+  newDate.setUTCHours(20, 59, 59, 999);
 
   flyer.validUntil = newDate;
   flyer.isActive = true;

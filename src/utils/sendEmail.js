@@ -8,22 +8,14 @@ const sendEmail = async ({ to, subject, text, html, otp }) => {
   const pass = process.env.SMTP_PASSWORD || process.env.SMTP_PASS;
   const port = process.env.SMTP_PORT || 587;
 
-  console.log(`\n========================================`);
-  console.log(`📧 [EMAIL NOTIFICATION] To: ${to}`);
-  console.log(`📌 Subject: ${subject}`);
-  if (otp) {
-    console.log(`🔑 Verification / Reset Code: ${otp}`);
-  }
-  console.log(`========================================\n`);
-
   if (host && user && pass) {
     try {
       let nodemailer;
       try {
         nodemailer = require('nodemailer');
       } catch {
-        console.warn('Nodemailer package not installed. Running in mock email mode.');
-        return { sent: true, mock: true };
+        console.error('Nodemailer package not installed.');
+        return { sent: false, error: 'Nodemailer package not installed' };
       }
 
       const transporter = nodemailer.createTransport({
@@ -49,7 +41,8 @@ const sendEmail = async ({ to, subject, text, html, otp }) => {
     }
   }
 
-  return { sent: true, mock: true };
+  console.warn(`Email skipped: SMTP is not configured for ${to}`);
+  return { sent: false, mock: true, error: 'SMTP not configured' };
 };
 
 module.exports = sendEmail;

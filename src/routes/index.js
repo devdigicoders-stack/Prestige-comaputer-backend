@@ -6,7 +6,6 @@ const adminAuthRoutes = require('./adminAuthRoutes');
 const productRoutes = require('./productRoutes');
 const categoryRoutes = require('./categoryRoutes');
 const orderRoutes = require('./orderRoutes');
-const rentalRoutes = require('./rentalRoutes');
 const customerRoutes = require('./customerRoutes');
 const paymentRoutes = require('./paymentRoutes');
 const reviewRoutes = require('./reviewRoutes');
@@ -19,6 +18,7 @@ const policyRoutes = require('./policyRoutes');
 const dashboardRoutes = require('./dashboardRoutes');
 const reportRoutes = require('./reportRoutes');
 const offerRoutes = require('./offerRoutes');
+const deliveryRoutes = require('./deliveryRoutes');
 
 // Mount sub-routes
 router.use('/dashboard', dashboardRoutes);
@@ -29,7 +29,6 @@ router.use('/products', productRoutes);
 router.use('/categories', categoryRoutes);
 router.use('/flyers', flyerRoutes);
 router.use('/orders', orderRoutes);
-router.use('/rentals', rentalRoutes);
 router.use('/customers', customerRoutes);
 router.use('/payments', paymentRoutes);
 router.use('/reviews', reviewRoutes);
@@ -39,5 +38,6 @@ router.use('/enquiries', enquiryRoutes);
 router.use('/coupons', couponRoutes);
 router.use('/policies', policyRoutes);
 router.use('/offers', offerRoutes);
+router.use('/delivery', deliveryRoutes);
 
 module.exports = router;

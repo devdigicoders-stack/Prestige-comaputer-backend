@@ -19,26 +19,27 @@ const slugify = (text) => {
     .replace(/-+/g, '-');
 };
 
+const serializePublicCategory = (category) => {
+  const { type, rentPrice, startPrice, badge, features, ...publicCategory } = category;
+  return publicCategory;
+};
+
 /**
  * @desc    Get all categories (public storefront gets active, admin gets all)
  * @route   GET /api/v1/categories
  * @access  Public
  */
 const getCategories = asyncHandler(async (req, res) => {
-  const { all, type, status, search } = req.query;
+  const { all, status, search } = req.query;
 
   const query = {};
 
   // If not explicitly requesting all (e.g. from admin panel), filter only active
   if (all !== 'true') {
     query.status = 'Active';
+    query.type = { $ne: 'Rent Only' };
   } else if (status && status !== 'All Status') {
     query.status = status;
-  }
-
-  // Type filter
-  if (type && type !== 'All Types') {
-    query.type = type;
   }
 
   // Keyword search
@@ -58,6 +59,14 @@ const getCategories = asyncHandler(async (req, res) => {
 
   // Dynamically count actual products per category from database
   const productCounts = await Product.aggregate([
+    {
+      $match: {
+        status: 'Active',
+        type: { $ne: 'Rent Only' },
+        inStock: true,
+        stock: { $gt: 0 },
+      },
+    },
     {
       $group: {
         _id: { $ifNull: ['$category', '$categorySlug'] },
@@ -81,10 +90,10 @@ const getCategories = asyncHandler(async (req, res) => {
     const catId = cat._id ? cat._id.toString() : '';
     const catSlug = (cat.slug || '').toLowerCase();
     const liveCount = countMap[catId] || countMap[catSlug] || 0;
-    return {
+    return serializePublicCategory({
       ...cat,
       productCount: liveCount,
-    };
+    });
   });
 
   return ApiResponse.success(res, enrichedCategories, 'Categories fetched successfully');
@@ -97,14 +106,18 @@ const getCategories = asyncHandler(async (req, res) => {
  */
 const getCategoryById = asyncHandler(async (req, res) => {
   const category = await Category.findById(req.params.id).lean();
-  if (!category) {
+  if (!category || category.type === 'Rent Only') {
     throw new ApiError(404, 'Category not found');
   }
   const realCount = await Product.countDocuments({
+    status: 'Active',
+    type: { $ne: 'Rent Only' },
+    inStock: true,
+    stock: { $gt: 0 },
     $or: [{ category: category._id }, { categorySlug: category.slug }],
   });
   category.productCount = realCount;
-  return ApiResponse.success(res, category, 'Category fetched successfully');
+  return ApiResponse.success(res, serializePublicCategory(category), 'Category fetched successfully');
 });
 
 /**
@@ -116,14 +129,18 @@ const getCategoryBySlug = asyncHandler(async (req, res) => {
   const category = await Category.findOne({
     slug: req.params.slug.toLowerCase().trim(),
   }).lean();
-  if (!category) {
+  if (!category || category.type === 'Rent Only') {
     throw new ApiError(404, 'Category not found');
   }
   const realCount = await Product.countDocuments({
+    status: 'Active',
+    type: { $ne: 'Rent Only' },
+    inStock: true,
+    stock: { $gt: 0 },
     $or: [{ category: category._id }, { categorySlug: category.slug }],
   });
   category.productCount = realCount;
-  return ApiResponse.success(res, category, 'Category fetched successfully');
+  return ApiResponse.success(res, serializePublicCategory(category), 'Category fetched successfully');
 });
 
 /**
@@ -136,12 +153,9 @@ const createCategory = asyncHandler(async (req, res) => {
     name,
     slug,
     description,
-    type = 'Buy & Rent',
     status = 'Active',
     iconType = 'laptop',
     productCount = 0,
-    startPrice = '',
-    rentPrice = '',
     features = [],
     badge = null,
     sortOrder = 0,
@@ -187,12 +201,9 @@ const createCategory = asyncHandler(async (req, res) => {
     image: imagePath,
     imageName,
     iconType,
-    type,
     status,
     isActive: status === 'Active',
     productCount: Number(productCount) || 0,
-    startPrice,
-    rentPrice,
     features: Array.isArray(parsedFeatures) ? parsedFeatures : [],
     badge: badge || null,
     sortOrder: Number(sortOrder) || 0,
@@ -216,12 +227,9 @@ const updateCategory = asyncHandler(async (req, res) => {
     name,
     slug,
     description,
-    type,
     status,
     iconType,
     productCount,
-    startPrice,
-    rentPrice,
     features,
     badge,
     sortOrder,
@@ -244,15 +252,12 @@ const updateCategory = asyncHandler(async (req, res) => {
   }
 
   if (description !== undefined) category.description = description.trim();
-  if (type) category.type = type;
   if (status) {
     category.status = status;
     category.isActive = status === 'Active';
   }
   if (iconType) category.iconType = iconType;
   if (productCount !== undefined) category.productCount = Number(productCount) || 0;
-  if (startPrice !== undefined) category.startPrice = startPrice;
-  if (rentPrice !== undefined) category.rentPrice = rentPrice;
   if (badge !== undefined) category.badge = badge || null;
   if (sortOrder !== undefined) category.sortOrder = Number(sortOrder) || 0;
 

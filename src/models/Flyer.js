@@ -13,6 +13,16 @@ const flyerSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    subtitle: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    subtitleAr: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     issueNumber: {
       type: String,
       trim: true,
@@ -34,30 +44,10 @@ const flyerSchema = new mongoose.Schema(
       trim: true,
       default: 'gaming',
     },
-    dateBadge: {
-      type: String,
-      trim: true,
-      default: 'Valid This Week',
-    },
-    dateBadgeAr: {
-      type: String,
-      trim: true,
-      default: 'ساري هذا الأسبوع',
-    },
-    productCount: {
-      type: String,
-      trim: true,
-      default: '48 Products Inside',
-    },
-    productCountAr: {
-      type: String,
-      trim: true,
-      default: '48 منتج متوفر بالنشرة',
-    },
     accentColor: {
       type: String,
       trim: true,
-      default: '#dc1414',
+      default: '#C51630',
     },
     bgBorder: {
       type: String,
@@ -68,6 +58,11 @@ const flyerSchema = new mongoose.Schema(
       type: String,
       default: '/banner/product.png',
     },
+    coverImageAr: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     pdfUrl: {
       type: String,
       trim: true,
@@ -76,16 +71,24 @@ const flyerSchema = new mongoose.Schema(
     link: {
       type: String,
       trim: true,
-      default: '/products?category=gaming',
+      default: '/products',
+    },
+    productSkus: {
+      type: [String],
+      default: [],
     },
     whatsappMessage: {
       type: String,
       trim: true,
-      default: 'Hi Prestige Computers, I want to inquire about the Weekly Flier deals.',
+      default: 'Hi Prestige Computers, I want information about this campaign.',
     },
     isActive: {
       type: Boolean,
       default: true,
+    },
+    validFrom: {
+      type: Date,
+      default: null,
     },
     sortOrder: {
       type: Number,

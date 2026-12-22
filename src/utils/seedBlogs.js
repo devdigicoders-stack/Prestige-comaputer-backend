@@ -111,39 +111,6 @@ const sampleBlogs = [
     readTime: '7 min read',
     views: 0,
   },
-  {
-    title: 'Computer Rental: The Smart Choice for Businesses',
-    slug: 'computer-rental-smart-choice-businesses',
-    excerpt: 'Discover why renting computers is a cost-effective solution for your business.',
-    content: `
-      <h2>Cost Savings</h2>
-      <p>Renting eliminates large upfront capital expenses and spreads costs over time.</p>
-      
-      <h2>Flexibility</h2>
-      <p>Easily upgrade or downgrade your equipment based on project needs.</p>
-      
-      <h2>Maintenance</h2>
-      <p>Rental companies handle maintenance and support, reducing IT overhead.</p>
-      
-      <h2>Latest Technology</h2>
-      <p>Always have access to the latest hardware without ownership burden.</p>
-      
-      <h2>Conclusion</h2>
-      <p>Computer rental is ideal for businesses seeking flexibility and cost efficiency.</p>
-    `,
-    coverImage: 'https://images.unsplash.com/photo-1552664730-d307ca884978?w=800&auto=format&fit=crop&q=80',
-    category: 'Rentals',
-    tags: ['rental', 'business', 'cost-effective', 'technology'],
-    author: {
-      name: 'Prestige Computers',
-      role: 'Business Solutions',
-      avatar: '',
-    },
-    status: 'published',
-    isFeatured: false,
-    readTime: '5 min read',
-    views: 0,
-  },
 ];
 
 async function seedBlogs() {

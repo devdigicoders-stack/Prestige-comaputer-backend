@@ -9,13 +9,13 @@ const {
   updateOrderStatus,
   deleteOrder,
 } = require('../controllers/orderController');
-const { protect, authorize } = require('../middlewares/authMiddleware');
+const { protect, optionalProtect, authorize } = require('../middlewares/authMiddleware');
 
 // Public tracking route (Zero auth required)
 router.get('/track/:orderNumber', trackOrderPublic);
 
 // Customer order routes - STRICTLY REQUIRES USER LOGIN
-router.post('/', protect, createOrder);
+router.post('/', optionalProtect, createOrder);
 router.get('/my-orders', protect, getMyOrders);
 
 // Admin-only management routes

@@ -70,34 +70,6 @@ const productSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
-    rentPrice: {
-      type: String,
-      default: '',
-    },
-    rentPerMonth: {
-      type: Number,
-      default: 0,
-    },
-    deposit: {
-      type: Number,
-      default: 0,
-    },
-    emi: {
-      type: String,
-      default: '',
-    },
-
-    // Shipping & Delivery
-    isFreeDelivery: {
-      type: Boolean,
-      default: true,
-    },
-    deliveryCharge: {
-      type: Number,
-      default: 0,
-      min: [0, 'Delivery charge cannot be negative'],
-    },
-
     // Badges & Status
     badge: {
       type: String,
@@ -105,13 +77,13 @@ const productSchema = new mongoose.Schema(
     },
     badgeType: {
       type: String,
-      enum: ['bestseller', 'hot-deal', 'new-arrival', 'office', 'default'],
-      default: 'bestseller',
+      enum: ['bestseller', 'new-arrival', 'office', 'default'],
+      default: 'default',
     },
     type: {
       type: String,
-      enum: ['Buy & Rent', 'Buy Only', 'Rent Only'],
-      default: 'Buy & Rent',
+      enum: ['Buy Only'],
+      default: 'Buy Only',
     },
     status: {
       type: String,
@@ -128,7 +100,7 @@ const productSchema = new mongoose.Schema(
     },
     stock: {
       type: Number,
-      default: 15,
+      default: 0,
       min: [0, 'Stock cannot be negative'],
     },
     lowStockThreshold: {
@@ -146,11 +118,6 @@ const productSchema = new mongoose.Schema(
       default: 'Main Store - Section A1',
       trim: true,
     },
-    onRent: {
-      type: Number,
-      default: 0,
-      min: [0, 'On rent units cannot be negative'],
-    },
     stockHistory: [
       {
         previousStock: { type: Number, default: 0 },
@@ -167,22 +134,22 @@ const productSchema = new mongoose.Schema(
     // Ratings & Reviews
     rating: {
       type: Number,
-      default: 4.8,
+      default: 0,
       min: [0, 'Rating cannot be less than 0'],
       max: [5, 'Rating cannot exceed 5'],
     },
     reviewCount: {
       type: Number,
-      default: 120,
+      default: 0,
       min: 0,
     },
     numReviews: {
       type: Number,
-      default: 120,
+      default: 0,
     },
     soldCount: {
       type: String,
-      default: '500+ Sold',
+      default: '',
     },
 
     // Images
@@ -197,7 +164,7 @@ const productSchema = new mongoose.Schema(
     ],
     imageVariant: {
       type: String,
-      default: 'dell-inspiron',
+      default: '',
     },
 
     // Technical Hardware Specifications
@@ -205,11 +172,48 @@ const productSchema = new mongoose.Schema(
       cpu: { type: String, default: '' },
       processor: { type: String, default: '' },
       ram: { type: String, default: '' },
+      ramType: { type: String, default: '' },
+      ramSpeed: { type: String, default: '' },
       storage: { type: String, default: '' },
+      storageType: { type: String, default: '' },
+      storageCapacity: { type: String, default: '' },
       display: { type: String, default: '' },
+      screenSize: { type: String, default: '' },
+      resolution: { type: String, default: '' },
+      refreshRate: { type: String, default: '' },
+      keyboard: { type: String, default: '' },
+      battery: { type: String, default: '' },
+      weight: { type: String, default: '' },
       graphics: { type: String, default: '' },
+      ports: { type: String, default: '' },
+      connectivity: { type: String, default: '' },
       os: { type: String, default: '' },
-      warranty: { type: String, default: '1 Year Warranty' },
+      motherboard: { type: String, default: '' },
+      psu: { type: String, default: '' },
+      case: { type: String, default: '' },
+      cooling: { type: String, default: '' },
+      panelType: { type: String, default: '' },
+      inputs: { type: String, default: '' },
+      connectors: { type: String, default: '' },
+      compatibility: { type: String, default: '' },
+      dimensions: { type: String, default: '' },
+      includedItems: { type: String, default: '' },
+    },
+    condition: {
+      type: String,
+      enum: ['', 'Brand-New', 'Pre-Owned'],
+      default: '',
+    },
+    preOwnedGrade: { type: String, default: '' },
+    testedCondition: { type: String, default: '' },
+    knownDefects: { type: String, default: '' },
+    boxContents: { type: String, default: '' },
+    warrantyProvider: { type: String, default: '' },
+    returnsTerms: { type: String, default: '' },
+    deliveryTerms: { type: String, default: '' },
+    warranty: {
+      type: String,
+      default: '',
     },
     customSpecs: [
       {
@@ -218,10 +222,6 @@ const productSchema = new mongoose.Schema(
       },
     ],
 
-    warranty: {
-      type: String,
-      default: '1 Year Official Warranty',
-    },
     description: {
       type: String,
       default: '',

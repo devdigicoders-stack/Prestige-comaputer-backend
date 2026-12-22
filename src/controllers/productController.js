@@ -6,6 +6,7 @@ const Category = require('../models/Category');
 const ApiResponse = require('../utils/apiResponse');
 const ApiError = require('../utils/apiError');
 const asyncHandler = require('../utils/asyncHandler');
+const { isProductReadyForSale } = require('../utils/productEligibility');
 
 /**
  * Helper to safely delete local uploaded image file from disk
@@ -37,6 +38,66 @@ const generateSlug = (text) => {
     .replace(/^-+/, '')
     .replace(/-+$/, '');
 };
+
+const normalizeSku = (value) => String(value || '').trim().toUpperCase();
+
+const assertUniqueSku = async (sku, excludedId = null) => {
+  const normalizedSku = normalizeSku(sku);
+  if (!normalizedSku) {
+    throw new ApiError(400, 'A unique SKU is required for every product listing');
+  }
+  const escapedSku = normalizedSku.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const query = { sku: new RegExp(`^${escapedSku}$`, 'i') };
+  if (excludedId) query._id = { $ne: excludedId };
+  if (await Product.exists(query)) {
+    throw new ApiError(409, 'This SKU is already assigned to another product');
+  }
+  return normalizedSku;
+};
+
+const assertValidCondition = (condition) => {
+  if (!['Brand-New', 'Pre-Owned'].includes(condition)) {
+    throw new ApiError(400, 'Product condition must be Brand-New or Pre-Owned');
+  }
+  return condition;
+};
+
+const assertProductDescription = (description) => {
+  const normalized = String(description || '').trim();
+  if (!normalized) {
+    throw new ApiError(400, 'A verified product description is required');
+  }
+  return normalized;
+};
+
+const PUBLIC_PRODUCT_EXCLUSIONS = [
+  '-type',
+  '-rentPrice',
+  '-rentPerMonth',
+  '-deposit',
+  '-onRent',
+  '-isFreeDelivery',
+  '-deliveryCharge',
+  '-badge',
+  '-badgeType',
+  '-originalPrice',
+  '-comparePrice',
+  '-rating',
+  '-reviewCount',
+  '-numReviews',
+  '-soldCount',
+  '-emi',
+  '-discount',
+  '-offerName',
+  '-offerPrice',
+  '-offerValidTill',
+  '-offerActive',
+].join(' ');
+
+const PUBLIC_PRODUCT_DETAIL_EXCLUSIONS = PUBLIC_PRODUCT_EXCLUSIONS
+  .split(' ')
+  .filter((field) => field !== '-type')
+  .join(' ');
 
 /**
  * Helper to keep Category productCount synced in real-time
@@ -76,7 +137,6 @@ const getProducts = asyncHandler(async (req, res) => {
     cpu,
     processor,
     ram,
-    type,
     tag,
     isFeatured,
     status,
@@ -89,6 +149,7 @@ const getProducts = asyncHandler(async (req, res) => {
   } = req.query;
 
   const query = {};
+  query.type = { $ne: 'Rent Only' };
 
   // Status Filter: Public requests see only Active products by default; Admin with all=true sees all
   if (all === 'true') {
@@ -126,11 +187,6 @@ const getProducts = asyncHandler(async (req, res) => {
     } else if (brands.length > 1) {
       query.brand = { $in: brands.map((b) => new RegExp(`^${b}$`, 'i')) };
     }
-  }
-
-  // Type filter: 'Buy & Rent', 'Buy Only', 'Rent Only'
-  if (type) {
-    query.type = type;
   }
 
   // Tag filter
@@ -200,11 +256,11 @@ const getProducts = asyncHandler(async (req, res) => {
   } else if (sort === 'price-high' || sort === 'price_desc') {
     sortOption = { price: -1 };
   } else if (sort === 'rating') {
-    sortOption = { rating: -1, reviewCount: -1 };
+    sortOption = { sortOrder: 1, createdAt: -1 };
   } else if (sort === 'newest') {
     sortOption = { createdAt: -1 };
   } else if (sort === 'popularity') {
-    sortOption = { sortOrder: 1, reviewCount: -1, rating: -1 };
+    sortOption = { sortOrder: 1, createdAt: -1 };
   }
 
   // Pagination
@@ -213,12 +269,11 @@ const getProducts = asyncHandler(async (req, res) => {
   const skip = (pageNum - 1) * limitNum;
 
   // Ultra-fast lean parallel query
+  const productQuery = Product.find(query);
+  if (all !== 'true') productQuery.select(PUBLIC_PRODUCT_EXCLUSIONS);
+
   const [products, total] = await Promise.all([
-    Product.find(query)
-      .sort(sortOption)
-      .skip(skip)
-      .limit(limitNum)
-      .lean(),
+    productQuery.sort(sortOption).skip(skip).limit(limitNum).lean(),
     Product.countDocuments(query),
   ]);
 
@@ -245,9 +300,11 @@ const getProducts = asyncHandler(async (req, res) => {
 const getFeaturedProducts = asyncHandler(async (req, res) => {
   const products = await Product.find({
     status: 'Active',
+    type: { $ne: 'Rent Only' },
     $or: [{ isFeatured: true }, { 'tags.0': { $exists: true } }],
   })
-    .sort({ sortOrder: 1, rating: -1 })
+    .select(PUBLIC_PRODUCT_EXCLUSIONS)
+    .sort({ sortOrder: 1, createdAt: -1 })
     .limit(20)
     .lean();
 
@@ -264,29 +321,39 @@ const getProductByIdOrSlug = asyncHandler(async (req, res) => {
 
   let product = null;
   if (mongoose.Types.ObjectId.isValid(id)) {
-    product = await Product.findById(id).lean();
+    product = await Product.findById(id).select(PUBLIC_PRODUCT_DETAIL_EXCLUSIONS).lean();
   }
 
   if (!product) {
-    product = await Product.findOne({ slug: id.toLowerCase().trim() }).lean();
+    product = await Product.findOne({ slug: id.toLowerCase().trim() })
+      .select(PUBLIC_PRODUCT_DETAIL_EXCLUSIONS)
+      .lean();
   }
 
   // Fallback check by sku or name
   if (!product) {
-    product = await Product.findOne({ sku: id.trim() }).lean();
+    product = await Product.findOne({ sku: id.trim() })
+      .select(PUBLIC_PRODUCT_DETAIL_EXCLUSIONS)
+      .lean();
   }
 
   if (!product) {
     throw new ApiError(404, 'Product not found');
   }
+  if (product.type === 'Rent Only' || product.status !== 'Active') {
+    throw new ApiError(404, 'Product not found');
+  }
+  delete product.type;
 
   // Fetch 4 related products in same category for recommendations
   const relatedProducts = await Product.find({
     _id: { $ne: product._id },
     categorySlug: product.categorySlug,
     status: 'Active',
+    type: { $ne: 'Rent Only' },
   })
-    .sort({ rating: -1, sortOrder: 1 })
+    .select(PUBLIC_PRODUCT_EXCLUSIONS)
+    .sort({ sortOrder: 1, createdAt: -1 })
     .limit(4)
     .lean();
 
@@ -304,6 +371,9 @@ const getProductByIdOrSlug = asyncHandler(async (req, res) => {
  */
 const createProduct = asyncHandler(async (req, res) => {
   const payload = { ...req.body };
+  payload.sku = await assertUniqueSku(payload.sku);
+  payload.condition = assertValidCondition(payload.condition);
+  payload.description = assertProductDescription(payload.description);
 
   // Parse JSON fields if coming from multipart FormData
   if (typeof payload.specs === 'string') {
@@ -328,14 +398,6 @@ const createProduct = asyncHandler(async (req, res) => {
     } catch {
       payload.tags = payload.tags.split(',').map((t) => t.trim()).filter(Boolean);
     }
-  }
-
-  // Delivery & shipping settings on update
-  if (payload.isFreeDelivery !== undefined) {
-    payload.isFreeDelivery = payload.isFreeDelivery === true || payload.isFreeDelivery === 'true';
-  }
-  if (payload.deliveryCharge !== undefined) {
-    payload.deliveryCharge = Math.max(0, Number(payload.deliveryCharge) || 0);
   }
 
   // If images were uploaded via Multer
@@ -370,14 +432,6 @@ const createProduct = asyncHandler(async (req, res) => {
   payload.images = [...uploadedImageUrls, ...existingImages];
   if (payload.images.length > 0 && !payload.image) {
     payload.image = payload.images[0];
-  }
-
-  // Delivery & shipping settings
-  if (payload.isFreeDelivery !== undefined) {
-    payload.isFreeDelivery = payload.isFreeDelivery === true || payload.isFreeDelivery === 'true';
-  }
-  if (payload.deliveryCharge !== undefined) {
-    payload.deliveryCharge = Math.max(0, Number(payload.deliveryCharge) || 0);
   }
 
   // Generate slug if not provided
@@ -419,21 +473,13 @@ const createProduct = asyncHandler(async (req, res) => {
     payload.categorySlug = generateSlug(payload.categoryName);
   }
 
-  // Handle Rental Pricing & Offering Type
-  if (payload.type === 'Buy Only') {
-    payload.rentPerMonth = 0;
-    payload.rentPrice = '';
-    payload.deposit = 0;
-  } else {
-    if (payload.rentPerMonth !== undefined) {
-      payload.rentPerMonth = Math.max(0, Number(payload.rentPerMonth) || 0);
-      if (payload.rentPerMonth > 0 && (!payload.rentPrice || !payload.rentPrice.trim())) {
-        payload.rentPrice = `QAR ${payload.rentPerMonth.toLocaleString('en-US')}/mo`;
-      }
-    }
-    if (payload.deposit !== undefined) {
-      payload.deposit = Math.max(0, Number(payload.deposit) || 0);
-    }
+  payload.type = 'Buy Only';
+  if (
+    (payload.status || 'Active') === 'Active' &&
+    Number(payload.stock || 0) > 0 &&
+    !isProductReadyForSale(payload)
+  ) {
+    throw new ApiError(400, 'Active in-stock products require verified photos, condition, warranty, return terms and box contents');
   }
 
   const product = await Product.create(payload);
@@ -457,6 +503,9 @@ const updateProduct = asyncHandler(async (req, res) => {
   }
 
   const payload = { ...req.body };
+  payload.sku = await assertUniqueSku(payload.sku || existingProduct.sku, id);
+  payload.condition = assertValidCondition(payload.condition || existingProduct.condition);
+  payload.description = assertProductDescription(payload.description ?? existingProduct.description);
 
   // Parse JSON fields if coming from multipart FormData
   if (typeof payload.specs === 'string') {
@@ -481,14 +530,6 @@ const updateProduct = asyncHandler(async (req, res) => {
     } catch {
       payload.tags = payload.tags.split(',').map((t) => t.trim()).filter(Boolean);
     }
-  }
-
-  // Delivery & shipping settings on update
-  if (payload.isFreeDelivery !== undefined) {
-    payload.isFreeDelivery = payload.isFreeDelivery === true || payload.isFreeDelivery === 'true';
-  }
-  if (payload.deliveryCharge !== undefined) {
-    payload.deliveryCharge = Math.max(0, Number(payload.deliveryCharge) || 0);
   }
 
   // Handle uploaded images
@@ -572,21 +613,18 @@ const updateProduct = asyncHandler(async (req, res) => {
     payload.isActive = payload.status === 'Active';
   }
 
-  // Handle Rental Pricing & Offering Type on update
-  if (payload.type === 'Buy Only') {
-    payload.rentPerMonth = 0;
-    payload.rentPrice = '';
-    payload.deposit = 0;
-  } else if (payload.type === 'Buy & Rent' || payload.type === 'Rent Only') {
-    if (payload.rentPerMonth !== undefined) {
-      payload.rentPerMonth = Math.max(0, Number(payload.rentPerMonth) || 0);
-      if (payload.rentPerMonth > 0 && (!payload.rentPrice || !payload.rentPrice.trim())) {
-        payload.rentPrice = `QAR ${payload.rentPerMonth.toLocaleString('en-US')}/mo`;
-      }
-    }
-    if (payload.deposit !== undefined) {
-      payload.deposit = Math.max(0, Number(payload.deposit) || 0);
-    }
+  payload.type = 'Buy Only';
+  const updatedListing = {
+    ...existingProduct.toObject(),
+    ...payload,
+    stock: effectiveStock,
+  };
+  if (
+    (payload.status || existingProduct.status) === 'Active' &&
+    effectiveStock > effectiveOutThreshold &&
+    !isProductReadyForSale(updatedListing)
+  ) {
+    throw new ApiError(400, 'Active in-stock products require verified photos, condition, warranty, return terms and box contents');
   }
 
   const updatedProduct = await Product.findByIdAndUpdate(id, payload, {
@@ -618,6 +656,9 @@ const toggleProductStatus = asyncHandler(async (req, res) => {
   }
 
   const nextStatus = product.status === 'Active' ? 'Inactive' : 'Active';
+  if (nextStatus === 'Active' && product.stock > product.outOfStockThreshold && !isProductReadyForSale(product)) {
+    throw new ApiError(400, 'This product needs verified photos, condition, warranty, return terms and box contents before activation');
+  }
   product.status = nextStatus;
   product.isActive = nextStatus === 'Active';
   await product.save();

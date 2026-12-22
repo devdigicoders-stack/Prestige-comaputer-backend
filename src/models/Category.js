@@ -33,11 +33,6 @@ const categorySchema = new mongoose.Schema(
       type: String,
       default: 'laptop',
     },
-    type: {
-      type: String,
-      enum: ['Buy & Rent', 'Buy Only', 'Rent Only'],
-      default: 'Buy & Rent',
-    },
     status: {
       type: String,
       enum: ['Active', 'Hidden'],
@@ -51,14 +46,6 @@ const categorySchema = new mongoose.Schema(
       type: Number,
       default: 0,
       min: 0,
-    },
-    startPrice: {
-      type: String,
-      default: '',
-    },
-    rentPrice: {
-      type: String,
-      default: '',
     },
     features: [
       {
@@ -82,7 +69,6 @@ const categorySchema = new mongoose.Schema(
 
 // Indexes for high performance and fast query response times
 categorySchema.index({ status: 1, sortOrder: 1 });
-categorySchema.index({ type: 1, status: 1 });
 
 // Keep status and isActive synchronized
 categorySchema.pre('save', function (next) {

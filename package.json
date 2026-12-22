@@ -1,7 +1,7 @@
 {
   "name": "backend",
   "version": "1.0.0",
-  "description": "Prestige Computers E-Commerce & Rental Platform REST API Backend (MVC Architecture)",
+  "description": "Prestige Computers Sales E-Commerce REST API Backend (MVC Architecture)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -28,6 +28,7 @@
     "mongoose": "^8.9.5",
     "morgan": "^1.10.0",
     "multer": "^1.4.5-lts.1",
+    "nodemailer": "^7.0.12",
     "node-cron": "^4.6.0",
     "xlsx": "^0.18.5"
   },

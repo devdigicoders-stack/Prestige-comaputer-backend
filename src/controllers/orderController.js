@@ -6,6 +6,9 @@ const Coupon = require('../models/Coupon');
 const ApiResponse = require('../utils/apiResponse');
 const ApiError = require('../utils/apiError');
 const asyncHandler = require('../utils/asyncHandler');
+const { getDeliveryQuote } = require('../utils/deliveryRates');
+const sendEmail = require('../utils/sendEmail');
+const { isProductReadyForSale } = require('../utils/productEligibility');
 
 /**
  * Generate human-friendly estimated delivery date string (3-4 days from now)
@@ -38,18 +41,18 @@ const buildInitialTimeline = (deliveryMethod = 'standard') => {
     },
     {
       status: 'Processing',
-      title: 'QC Passed & Packed',
-      description: 'Hardware diagnostics passed 100%. Sealed in anti-static tamper-proof packaging.',
-      location: 'Prestige Tech Lab (Doha)',
+      title: 'Processing',
+      description: 'Order is being prepared for dispatch.',
+      location: 'Prestige Computers, Doha',
       timestamp: null,
       completed: false,
       current: false,
     },
     {
       status: 'Shipped',
-      title: 'Shipped & In Transit',
-      description: 'Package handed over to Prestige Express Dispatch.',
-      location: 'Doha Regional Logistics Hub',
+      title: 'Dispatched',
+      description: 'Order has been dispatched.',
+      location: 'Qatar',
       timestamp: null,
       completed: false,
       current: false,
@@ -58,7 +61,7 @@ const buildInitialTimeline = (deliveryMethod = 'standard') => {
       status: 'Out for Delivery',
       title: 'Out for Delivery',
       description: 'Courier agent will arrive at your shipping address.',
-      location: 'Local Qatar Courier Hub',
+      location: 'Qatar',
       timestamp: null,
       completed: false,
       current: false,
@@ -66,8 +69,8 @@ const buildInitialTimeline = (deliveryMethod = 'standard') => {
     {
       status: 'Delivered',
       title: 'Delivered',
-      description: 'Secure doorstep delivery with receipt verification.',
-      location: 'Customer Address',
+      description: 'Delivery status will be confirmed by the store.',
+      location: 'Qatar',
       timestamp: null,
       completed: false,
       current: false,
@@ -95,16 +98,67 @@ const createOrder = asyncHandler(async (req, res) => {
     coupon = null,
     totalPrice,
     notes = '',
+    language = 'en',
   } = req.body;
+
+  const idempotencyKey = req.get('Idempotency-Key');
+  if (!idempotencyKey || idempotencyKey.length > 200) {
+    throw new ApiError(400, 'A valid Idempotency-Key header is required');
+  }
+
+  const priorOrder = await Order.findOne({ idempotencyKey });
+  if (priorOrder) {
+    return ApiResponse.success(res, priorOrder, 'Order already placed');
+  }
+
+  const session = await mongoose.startSession();
 
   if (!orderItems || !Array.isArray(orderItems) || orderItems.length === 0) {
     throw new ApiError(400, 'Order must contain at least one item');
   }
 
+  if (!customer?.name?.trim() || !customer?.email?.trim() || !customer?.phone?.trim()) {
+    throw new ApiError(400, 'Customer name, email and phone are required');
+  }
+
+  if (deliveryMethod !== 'pickup' && (!shippingAddress?.area || !shippingAddress?.zone || !shippingAddress?.street || !shippingAddress?.building)) {
+    throw new ApiError(400, 'Delivery area, zone, street and building are required');
+  }
+  if (!['standard', 'pickup'].includes(deliveryMethod)) {
+    throw new ApiError(400, 'Unsupported delivery method');
+  }
+
+  for (const item of orderItems) {
+    const qty = Number(item.quantity);
+    const submittedPrice = Number(item.price);
+    if (!Number.isInteger(qty) || qty < 1 || !Number.isFinite(submittedPrice) || submittedPrice < 0) {
+      throw new ApiError(400, 'Invalid quantity or item price');
+    }
+
+    const identifiers = [];
+    if (item.productId && mongoose.Types.ObjectId.isValid(item.productId)) identifiers.push({ _id: item.productId });
+    if (item.productId) identifiers.push({ slug: item.productId });
+    if (item.stockCode) identifiers.push({ sku: item.stockCode });
+    const product = identifiers.length ? await Product.findOne({ $or: identifiers }) : null;
+    if (!product) throw new ApiError(404, `Product ${item.stockCode || item.productId || item.name} is no longer available`);
+    if (item.stockCode && product.sku !== item.stockCode) {
+      throw new ApiError(409, `Stock code changed for ${product.name}. Please refresh your cart.`);
+    }
+    if (Number(product.price) !== submittedPrice) {
+      throw new ApiError(409, `Price changed for ${product.name}. Please review the updated price.`);
+    }
+    if (!isProductReadyForSale(product)) {
+      throw new ApiError(409, `${product.name} is not ready for online ordering. Please contact the store.`);
+    }
+    if (!product.inStock || product.status !== 'Active' || product.stock < qty) {
+      throw new ApiError(409, `${product.name} does not have enough stock. Please update your cart.`);
+    }
+  }
+
   // Fallback customer details from user or shipping address
   const customerInfo = {
     name: customer?.name || shippingAddress?.name || req.user?.name || 'Customer',
-    email: customer?.email || shippingAddress?.email || req.user?.email || 'info@pcsdoha.net',
+    email: customer?.email || shippingAddress?.email || req.user?.email,
     phone: customer?.phone || shippingAddress?.phone || req.user?.phone || '+974 6691 9155',
   };
 
@@ -117,7 +171,20 @@ const createOrder = asyncHandler(async (req, res) => {
     postalCode: shippingAddress?.postalCode || shippingAddress?.pincode || '',
     country: shippingAddress?.country || 'Qatar',
     addressType: shippingAddress?.type || shippingAddress?.addressType || 'Home',
+    email: customerInfo.email || '',
+    area: shippingAddress?.area || '',
+    zone: shippingAddress?.zone || '',
+    building: shippingAddress?.building || '',
+    unit: shippingAddress?.unit || '',
+    instructions: shippingAddress?.instructions || '',
   };
+
+  const serverDeliveryQuote = deliveryMethod === 'pickup'
+    ? null
+    : getDeliveryQuote(shippingAddress?.area, shippingAddress?.zone);
+  if (deliveryMethod !== 'pickup' && !serverDeliveryQuote) {
+    throw new ApiError(409, 'Delivery is unavailable for this Qatar area and zone');
+  }
 
   // Generate unique order number e.g. PCS-2026-89421
   const year = new Date().getFullYear();
@@ -129,8 +196,57 @@ const createOrder = asyncHandler(async (req, res) => {
     if (counter++ > 10) break;
   }
 
+  // Validate the complete server-calculated total before changing inventory.
+  const preflightItemTotal = orderItems.reduce(
+    (sum, item) => sum + Number(item.price) * Number(item.quantity),
+    0
+  );
+  let preflightDiscount = 0;
+  let preflightShipping = deliveryMethod === 'pickup' ? 0 : serverDeliveryQuote.fee;
+  let preflightCouponDetails = null;
+  const preflightCode = (couponCode || coupon?.code || '').trim().toUpperCase();
+  if (preflightCode) {
+    const foundCoupon = await Coupon.findOne({ code: preflightCode, isActive: true });
+    const now = new Date();
+    if (!foundCoupon || foundCoupon.startDate > now || (foundCoupon.expiryDate && foundCoupon.expiryDate < now) ||
+        (foundCoupon.usageLimit && foundCoupon.usedCount >= foundCoupon.usageLimit) ||
+        preflightItemTotal < foundCoupon.minOrderAmount) {
+      throw new ApiError(409, 'Coupon is no longer valid. Please remove it and retry.');
+    }
+    if (foundCoupon.discountType === 'free_shipping') preflightShipping = 0;
+    else if (foundCoupon.discountType === 'percentage') {
+      preflightDiscount = Math.round(preflightItemTotal * foundCoupon.discountValue / 100);
+      if (foundCoupon.maxDiscountAmount != null) {
+        preflightDiscount = Math.min(preflightDiscount, foundCoupon.maxDiscountAmount);
+      }
+    } else {
+      preflightDiscount = Math.min(preflightItemTotal, foundCoupon.discountValue);
+    }
+    preflightCouponDetails = {
+      code: foundCoupon.code,
+      discountType: foundCoupon.discountType,
+      discountValue: foundCoupon.discountValue,
+      description: foundCoupon.description,
+    };
+  }
+  if (Math.abs(Number(itemsPrice) - preflightItemTotal) > 0.01 ||
+      Math.abs(Number(shippingPrice) - preflightShipping) > 0.01 ||
+      Math.abs(Number(discountPrice || 0) - preflightDiscount) > 0.01 ||
+      Math.abs(Number(totalPrice) - (preflightItemTotal + preflightShipping - preflightDiscount)) > 0.01) {
+    throw new ApiError(409, 'Cart, delivery fee or order total changed. Please review the updated checkout.');
+  }
+
   // Process items and dynamically decrement product inventory stock in database!
+  await session.startTransaction();
+  const concurrentOrder = await Order.findOne({ idempotencyKey }).session(session);
+  if (concurrentOrder) {
+    await session.abortTransaction();
+    session.endSession();
+    return ApiResponse.success(res, concurrentOrder, 'Order already placed');
+  }
   const processedItems = [];
+  const decrementedItems = [];
+  try {
   for (const item of orderItems) {
     const qty = Number(item.quantity) || 1;
     const price = Number(item.price) || 0;
@@ -140,10 +256,9 @@ const createOrder = asyncHandler(async (req, res) => {
       title: item.title || item.name || 'Computer System',
       image: item.image || item.imageVariant || '',
       price: price,
-      originalPrice: Number(item.originalPrice) || Math.round(price * 1.13),
       quantity: qty,
+      stockCode: item.stockCode || '',
       specs: item.specs || '',
-      type: item.type === 'Rental' || item.type === 'Rent' ? 'Rent' : 'Buy',
     };
 
     // Locate product document in MongoDB Atlas
@@ -159,76 +274,75 @@ const createOrder = asyncHandler(async (req, res) => {
     }
 
     if (searchFilter) {
-      const prod = await Product.findOne(searchFilter);
+      const prod = await Product.findOne(searchFilter).session(session);
       if (prod) {
         itemData.product = prod._id;
-        itemData.image = itemData.image || prod.image || '';
+        itemData.productId = prod.slug || prod._id.toString();
+        itemData.name = prod.name;
+        itemData.title = prod.name;
+        itemData.image = prod.image || prod.images?.[0] || '';
+        itemData.stockCode = prod.sku;
+        itemData.specs = prod.specs || {};
+        itemData.condition = prod.condition;
 
-        // Decrement product stock
         const prevStock = prod.stock || 0;
-        const newStock = Math.max(0, prevStock - qty);
-        prod.stock = newStock;
-
-        // Check if item should be marked Out of Stock based on admin cutoff threshold
+        const newStock = prevStock - qty;
         const outThreshold = prod.outOfStockThreshold ?? 0;
-        if (newStock <= outThreshold) {
-          prod.inStock = false;
-          if (prod.status !== 'Inactive') {
-            prod.status = 'Out of Stock';
-          }
+        const stockUpdate = await Product.findOneAndUpdate(
+          { _id: prod._id, price, stock: { $gte: qty }, inStock: true, status: 'Active' },
+          {
+            $inc: { stock: -qty },
+            $push: {
+              stockHistory: {
+                $each: [{
+                  previousStock: prevStock,
+                  newStock,
+                  adjustment: -qty,
+                  type: 'remove',
+                  reason: 'Customer Order Placed',
+                  notes: `Deducted for Order #${orderNumber}`,
+                  adjustedBy: 'Online Store Checkout',
+                  date: new Date(),
+                }],
+                $position: 0,
+              },
+            },
+            ...(newStock <= outThreshold ? { $set: { inStock: false, status: 'Out of Stock' } } : {}),
+          },
+          { new: true, session }
+        );
+        if (!stockUpdate) {
+          throw new ApiError(409, `Stock or price changed for ${prod.name}. Please retry checkout.`);
         }
-
-        if (!prod.stockHistory) prod.stockHistory = [];
-        prod.stockHistory.unshift({
-          previousStock: prevStock,
-          newStock,
-          adjustment: -qty,
-          type: 'remove',
-          reason: 'Customer Order Placed',
-          notes: `Deducted for Order #${orderNumber}`,
-          adjustedBy: 'Online Store Checkout',
-          date: new Date(),
-        });
-
-        await prod.save();
+        decrementedItems.push({ productId: prod._id, quantity: qty });
       }
     }
 
     processedItems.push(itemData);
   }
-
-  // Calculate pricing (Standard: Free, Express Same-Day: 25 QAR)
-  const calcItemsPrice = itemsPrice !== undefined ? Number(itemsPrice) : processedItems.reduce((acc, it) => acc + it.price * it.quantity, 0);
-  const calcShippingPrice = shippingPrice !== undefined ? Number(shippingPrice) : (deliveryMethod === 'express' ? 25 : 0);
-  const calcTotalPrice = totalPrice !== undefined ? Number(totalPrice) : Math.max(0, calcItemsPrice + calcShippingPrice - Number(discountPrice));
-
-  const isPrepaid = paymentMethod !== 'COD' && paymentMethod !== 'Cash on Delivery' && paymentMethod !== 'POS Terminal' && paymentMethod !== 'Showroom Pickup & Pay';
-
-  // Verify and increment coupon usage if a promo code was applied
-  let appliedCode = (couponCode || coupon?.code || '').trim().toUpperCase();
-  let couponDetails = null;
-
-  if (appliedCode) {
-    try {
-      const foundCoupon = await Coupon.findOne({ code: appliedCode });
-      if (foundCoupon) {
-        couponDetails = {
-          code: foundCoupon.code,
-          discountType: foundCoupon.discountType,
-          discountValue: foundCoupon.discountValue,
-          description: foundCoupon.description,
-        };
-        // Safely increment coupon used count
-        foundCoupon.usedCount = (foundCoupon.usedCount || 0) + 1;
-        await foundCoupon.save();
-      }
-    } catch (couponErr) {
-      console.warn('Coupon usage tracking error:', couponErr.message);
-    }
+  } catch (stockError) {
+    await session.abortTransaction();
+    session.endSession();
+    throw stockError;
   }
 
-  const order = await Order.create({
+  const calcItemsPrice = processedItems.reduce((acc, item) => acc + item.price * item.quantity, 0);
+  const appliedCode = (couponCode || coupon?.code || '').trim().toUpperCase();
+  let couponDetails = preflightCouponDetails;
+  let calculatedDiscount = preflightDiscount;
+  let calcShippingPrice = preflightShipping;
+  const calcTotalPrice = Math.max(0, calcItemsPrice + calcShippingPrice - calculatedDiscount);
+  if (!['standard', 'pickup'].includes(deliveryMethod)) {
+    throw new ApiError(400, 'Unsupported delivery method');
+  }
+  const isPrepaid = false;
+
+  let order;
+  try {
+  [order] = await Order.create([{
+    idempotencyKey,
     orderNumber,
+    language: language === 'ar' ? 'ar' : 'en',
     user: req.user?._id || null,
     customer: customerInfo,
     shippingAddress: cleanShippingAddress,
@@ -249,9 +363,16 @@ const createOrder = asyncHandler(async (req, res) => {
     notes,
     isPaid: isPrepaid,
     paidAt: isPrepaid ? new Date() : null,
-    estimatedDelivery: getEstimatedDeliveryDate(deliveryMethod),
+    estimatedDelivery: deliveryMethod === 'pickup'
+      ? 'Pickup readiness will be confirmed by the store'
+      : serverDeliveryQuote.window || getEstimatedDeliveryDate(deliveryMethod),
     timeline: buildInitialTimeline(deliveryMethod),
-  });
+  }], { session });
+  } catch (orderError) {
+    await session.abortTransaction();
+    session.endSession();
+    throw orderError;
+  }
 
   // Automatically record payment transaction
   try {
@@ -275,11 +396,9 @@ const createOrder = asyncHandler(async (req, res) => {
       methodDetail = 'Al-Mirqab Mall Showroom';
     }
 
-    await Payment.create({
+    await Payment.create([{
       transactionId: txnId,
-      gatewayRef: isCod
-        ? `POS_COD_${Math.floor(100000 + Math.random() * 900000)}`
-        : `PAY_LIVE_${Math.floor(100000 + Math.random() * 900000)}`,
+      gatewayRef: `AWAITING_PAYMENT_${order.orderNumber}`,
       referenceId: order.orderNumber,
       category: 'Order Payment',
       order: order._id,
@@ -296,23 +415,45 @@ const createOrder = asyncHandler(async (req, res) => {
       status: isPrepaid ? 'Completed' : 'Pending',
       notes,
       paidAt: isPrepaid ? new Date() : null,
-    });
+    }], { session });
   } catch (payErr) {
     console.error('Failed to auto-create payment record for order:', payErr.message);
   }
 
-  // Increment coupon redemption count if applied
+  // Increment coupon redemption count only after order creation.
   try {
-    const rawCoupon = req.body.couponCode || (notes?.match(/Coupon applied:\s*([A-Za-z0-9_-]+)/i)?.[1]);
-    if (rawCoupon) {
+    if (appliedCode) {
       await Coupon.findOneAndUpdate(
-        { code: rawCoupon.trim().toUpperCase() },
-        { $inc: { usedCount: 1 } }
+        { code: appliedCode },
+        { $inc: { usedCount: 1 } },
+        { session }
       );
     }
   } catch (couponErr) {
     console.warn('Coupon redemption increment error:', couponErr.message);
   }
+
+  try {
+    await session.commitTransaction();
+  } catch (commitError) {
+    await session.abortTransaction();
+    throw commitError;
+  } finally {
+    session.endSession();
+  }
+
+  const itemLines = processedItems
+    .map((item) => `${item.name} x ${item.quantity} - QAR ${(item.price * item.quantity).toFixed(2)}`)
+    .join('\n');
+  await sendEmail({
+    to: customerInfo.email,
+    subject: `Prestige Computers order ${order.orderNumber}`,
+    text:
+      `Order: ${order.orderNumber}\nStatus: ${order.orderStatus}\nPayment: ${order.paymentStatus}\n` +
+      `${itemLines}\nSubtotal: QAR ${calcItemsPrice.toFixed(2)}\nDiscount: QAR ${calculatedDiscount.toFixed(2)}\n` +
+      `Delivery: QAR ${calcShippingPrice.toFixed(2)}\nTotal: QAR ${calcTotalPrice.toFixed(2)}\n` +
+      `Track: ${process.env.CLIENT_URL || 'https://pcsdoha.net'}/track-order?id=${encodeURIComponent(order.orderNumber)}&email=${encodeURIComponent(customerInfo.email)}`,
+  });
 
   return ApiResponse.created(res, order, 'Order placed successfully');
 });
@@ -400,6 +541,8 @@ const trackOrderPublic = asyncHandler(async (req, res) => {
   }
 
   const cleanInput = orderNumber.trim();
+  const email = String(req.query.email || '').trim().toLowerCase();
+  if (!email) throw new ApiError(400, 'Checkout email is required to verify this order');
   const order = await Order.findOne({
     $or: [
       { orderNumber: new RegExp(`^${cleanInput}$`, 'i') },
@@ -410,12 +553,17 @@ const trackOrderPublic = asyncHandler(async (req, res) => {
   if (!order) {
     throw new ApiError(404, `No order found with ID or tracking number "${cleanInput}"`);
   }
+  if (order.customer.email.toLowerCase() !== email) {
+    throw new ApiError(404, 'No order found with those verification details');
+  }
 
   // Determine active step index (1 to 5)
   const statusMap = {
     Pending: 1,
     Confirmed: 1,
     Processing: 2,
+    'Ready for Collection': 3,
+    'Ready for Collection': 3,
     Shipped: 3,
     'Out for Delivery': 4,
     Delivered: 5,
@@ -631,6 +779,16 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
   if (notes !== undefined) order.notes = notes.trim();
 
   const updatedOrder = await order.save();
+  if (orderStatus && orderStatus !== prevStatus) {
+    await sendEmail({
+      to: order.customer?.email,
+      subject: `Prestige Computers order ${order.orderNumber}: ${orderStatus}`,
+      text:
+        `Order ${order.orderNumber} status: ${orderStatus}\n` +
+        `Payment status: ${order.paymentStatus}\n` +
+        `Track: ${(process.env.CLIENT_URL || 'https://pcsdoha.net')}/track-order?id=${encodeURIComponent(order.orderNumber)}&email=${encodeURIComponent(order.customer?.email || '')}`,
+    });
+  }
   return ApiResponse.success(res, updatedOrder, 'Order status updated successfully');
 });
 
