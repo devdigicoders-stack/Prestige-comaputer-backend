@@ -4,9 +4,13 @@ const flyerSchema = new mongoose.Schema(
   {
     title: {
       type: String,
-      required: [true, 'Flyer title is required'],
       trim: true,
+      default: 'Home Banner',
       maxlength: [150, 'Flyer title cannot exceed 150 characters'],
+    },
+    isBanner: {
+      type: Boolean,
+      default: false,
     },
     titleAr: {
       type: String,
@@ -30,7 +34,6 @@ const flyerSchema = new mongoose.Schema(
     },
     category: {
       type: String,
-      required: [true, 'Category is required'],
       trim: true,
       default: 'Gaming Division',
     },

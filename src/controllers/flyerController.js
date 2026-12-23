@@ -39,8 +39,15 @@ const getFlyers = asyncHandler(async (req, res) => {
     query.isActive = true;
     const now = new Date();
     query.$and = [
-      { validUntil: { $gte: now } },
-      { $or: [{ validFrom: null }, { validFrom: { $exists: false } }, { validFrom: { $lte: now } }] },
+      {
+        $or: [
+          { isBanner: true },
+          {
+            validUntil: { $gte: now },
+            $or: [{ validFrom: null }, { validFrom: { $exists: false } }, { validFrom: { $lte: now } }],
+          },
+        ],
+      },
     ];
   }
 
@@ -66,6 +73,13 @@ const getFlyers = asyncHandler(async (req, res) => {
   const now = new Date();
   const formattedFlyers = flyers.map((f) => {
     const doc = f.toObject ? f.toObject() : { ...f };
+    if (doc.isBanner) {
+      return {
+        ...doc,
+        isExpired: false,
+        daysLeft: null,
+      };
+    }
     const validUntilDate = doc.validUntil ? new Date(doc.validUntil) : null;
     const isExpired = Boolean(validUntilDate && validUntilDate < now);
     const daysLeft = validUntilDate
@@ -146,27 +160,36 @@ const createFlyer = asyncHandler(async (req, res) => {
     coverImageAr,
     whatsappMessage,
     isActive,
+    isBanner,
     sortOrder,
     validUntil,
     validFrom,
   } = req.body;
 
-  if (!title) {
+  const isBannerMode = isBanner === true || isBanner === 'true';
+
+  if (!isBannerMode && !title) {
     throw new ApiError(400, 'Flyer title is required');
   }
 
   let coverImage = req.body.coverImage || '/banner/product.png';
   if (req.file) {
     coverImage = `/uploads/${req.file.filename}`;
+  } else if (isBannerMode && !req.body.coverImage) {
+    throw new ApiError(400, 'Banner image is required');
   }
 
-  if (!validUntil) {
-    throw new ApiError(400, 'Campaign expiry date is required');
-  }
-  const parsedValidUntil = parseQatarDate(validUntil, true);
-  const parsedValidFrom = parseQatarDate(validFrom, false);
-  if (parsedValidFrom && parsedValidFrom > parsedValidUntil) {
-    throw new ApiError(400, 'Campaign start date must be on or before its expiry date');
+  let parsedValidUntil = null;
+  let parsedValidFrom = null;
+  if (!isBannerMode) {
+    if (!validUntil) {
+      throw new ApiError(400, 'Campaign expiry date is required');
+    }
+    parsedValidUntil = parseQatarDate(validUntil, true);
+    parsedValidFrom = parseQatarDate(validFrom, false);
+    if (parsedValidFrom && parsedValidFrom > parsedValidUntil) {
+      throw new ApiError(400, 'Campaign start date must be on or before its expiry date');
+    }
   }
   const normalizedSkus = normalizeProductSkus(productSkus);
   if (normalizedSkus.length) {
@@ -182,12 +205,13 @@ const createFlyer = asyncHandler(async (req, res) => {
   }
 
   const flyer = await Flyer.create({
-    title,
+    title: title ? String(title).trim() : (isBannerMode ? 'Home Banner' : ''),
+    isBanner: isBannerMode,
     titleAr: titleAr || '',
     subtitle: subtitle || '',
     subtitleAr: subtitleAr || '',
-    issueNumber: issueNumber || 'Issue 01',
-    category: category || 'Gaming Division',
+    issueNumber: issueNumber || (isBannerMode ? 'Banner' : 'Issue 01'),
+    category: category || (isBannerMode ? 'Banner' : 'Gaming Division'),
     categoryAr: categoryAr || '',
     categorySlug: (categorySlug || (category ? category.toLowerCase().split(' ')[0] : 'gaming')),
     accentColor: accentColor || '#C51630',
@@ -224,23 +248,34 @@ const updateFlyer = asyncHandler(async (req, res) => {
     updateData.coverImage = `/uploads/${req.file.filename}`;
   }
 
+  if (updateData.isBanner !== undefined) {
+    updateData.isBanner = updateData.isBanner === 'true' || updateData.isBanner === true;
+  }
+  const targetIsBanner = updateData.isBanner !== undefined ? updateData.isBanner : flyer.isBanner;
+
   if (updateData.isActive !== undefined) {
     updateData.isActive = updateData.isActive === 'true' || updateData.isActive === true;
   }
   if (updateData.sortOrder !== undefined) {
     updateData.sortOrder = Number(updateData.sortOrder);
   }
-  if (updateData.validUntil !== undefined) {
-    if (!updateData.validUntil || updateData.validUntil === 'null') {
-      throw new ApiError(400, 'Campaign expiry date is required');
+  if (targetIsBanner) {
+    updateData.validUntil = null;
+    updateData.validFrom = null;
+    if (!updateData.title) updateData.title = flyer.title || 'Home Banner';
+  } else {
+    if (updateData.validUntil !== undefined) {
+      if (!updateData.validUntil || updateData.validUntil === 'null') {
+        throw new ApiError(400, 'Campaign expiry date is required');
+      }
+      updateData.validUntil = parseQatarDate(updateData.validUntil, true);
     }
-    updateData.validUntil = parseQatarDate(updateData.validUntil, true);
-  }
-  if (updateData.validFrom !== undefined) {
-    updateData.validFrom =
-      !updateData.validFrom || updateData.validFrom === 'null'
-        ? null
-        : parseQatarDate(updateData.validFrom, false);
+    if (updateData.validFrom !== undefined) {
+      updateData.validFrom =
+        !updateData.validFrom || updateData.validFrom === 'null'
+          ? null
+          : parseQatarDate(updateData.validFrom, false);
+    }
   }
   if (updateData.productSkus !== undefined) {
     updateData.productSkus = normalizeProductSkus(updateData.productSkus);
