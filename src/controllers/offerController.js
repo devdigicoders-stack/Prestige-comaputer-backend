@@ -1,6 +1,7 @@
 const XLSX = require('xlsx');
 const fs = require('fs');
 const path = require('path');
+const mongoose = require('mongoose');
 const Product = require('../models/Product');
 const CategoryOfferPdf = require('../models/CategoryOfferPdf');
 
@@ -8,6 +9,38 @@ const ALLOWED_OFFER_CATEGORIES = {
   gaming: 'Gaming',
   'pre-owned': 'Pre-Owned',
   business: 'Business',
+};
+
+const getOfferPdfBucket = () => {
+  const db = mongoose.connection.db;
+  if (!db) {
+    throw new Error('Database connection is not ready');
+  }
+  return new mongoose.mongo.GridFSBucket(db, { bucketName: 'offerPdfs' });
+};
+
+const deleteGridFsFile = async (fileId) => {
+  if (!fileId) return;
+  try {
+    const bucket = getOfferPdfBucket();
+    await bucket.delete(new mongoose.Types.ObjectId(fileId));
+  } catch (err) {
+    // Ignore missing GridFS file errors when cleaning up old versions
+    if (!String(err?.message || '').includes('FileNotFound')) {
+      console.error('GridFS delete error:', err.message);
+    }
+  }
+};
+
+const removeLocalFileIfExists = (filePath) => {
+  if (!filePath) return;
+  const cleanPath = String(filePath).split('?')[0];
+  const absolutePath = path.isAbsolute(cleanPath)
+    ? cleanPath
+    : path.join(__dirname, '../../', cleanPath);
+  if (fs.existsSync(absolutePath)) {
+    fs.unlink(absolutePath, () => {});
+  }
 };
 
 // GET /api/v1/offers/download
@@ -132,6 +165,7 @@ const getOfferPdfs = async (req, res) => {
 
 // POST /api/v1/offers/pdfs
 const uploadOfferPdf = async (req, res) => {
+  const tempFilePath = req.file?.path;
   try {
     const slug = String(req.body?.categorySlug || '').toLowerCase().trim();
     if (!ALLOWED_OFFER_CATEGORIES[slug]) {
@@ -140,19 +174,35 @@ const uploadOfferPdf = async (req, res) => {
         message: 'Invalid category. Only Gaming, Pre-Owned, and Business are allowed.',
       });
     }
-    if (!req.file) {
+    if (!req.file || !tempFilePath) {
       return res.status(400).json({ success: false, message: 'Please upload a PDF file.' });
     }
 
+    const bucket = getOfferPdfBucket();
+    const gridFsFileId = await new Promise((resolve, reject) => {
+      const uploadStream = bucket.openUploadStream(req.file.filename, {
+        contentType: 'application/pdf',
+        metadata: {
+          categorySlug: slug,
+          originalName: req.file.originalname,
+        },
+      });
+      const readStream = fs.createReadStream(tempFilePath);
+      readStream.on('error', reject);
+      uploadStream.on('error', reject);
+      uploadStream.on('finish', () => resolve(uploadStream.id));
+      readStream.pipe(uploadStream);
+    });
+
     const existing = await CategoryOfferPdf.findOne({ categorySlug: slug });
-    if (existing?.pdfUrl) {
-      const oldPath = path.join(__dirname, '../../', existing.pdfUrl);
-      if (fs.existsSync(oldPath)) {
-        fs.unlink(oldPath, () => {});
-      }
+    if (existing?.gridFsFileId) {
+      await deleteGridFsFile(existing.gridFsFileId);
+    }
+    if (existing?.pdfUrl && existing.pdfUrl.startsWith('/uploads/')) {
+      removeLocalFileIfExists(existing.pdfUrl);
     }
 
-    const pdfUrl = `/uploads/offers/${req.file.filename}`;
+    const pdfUrl = `/api/v1/offers/pdfs/file/${slug}?v=${Date.now()}`;
     const doc = await CategoryOfferPdf.findOneAndUpdate(
       { categorySlug: slug },
       {
@@ -160,6 +210,7 @@ const uploadOfferPdf = async (req, res) => {
         categoryName: ALLOWED_OFFER_CATEGORIES[slug],
         pdfUrl,
         fileName: req.file.originalname,
+        gridFsFileId,
       },
       { upsert: true, new: true }
     );
@@ -167,6 +218,95 @@ const uploadOfferPdf = async (req, res) => {
     res.json({ success: true, data: doc, message: `${ALLOWED_OFFER_CATEGORIES[slug]} offer PDF uploaded.` });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
+  } finally {
+    removeLocalFileIfExists(tempFilePath);
+  }
+};
+
+// GET /api/v1/offers/pdfs/file/:categorySlug
+const streamOfferPdf = async (req, res) => {
+  try {
+    const slug = String(req.params.categorySlug || '').toLowerCase().trim();
+    const doc = await CategoryOfferPdf.findOne({ categorySlug: slug });
+    if (!doc) {
+      return res.status(404).json({ success: false, message: 'Offer PDF not found.' });
+    }
+
+    if (doc.gridFsFileId) {
+      const bucket = getOfferPdfBucket();
+      const fileId = new mongoose.Types.ObjectId(doc.gridFsFileId);
+      const files = await bucket.find({ _id: fileId }).toArray();
+      if (!files.length) {
+        return res.status(404).json({ success: false, message: 'Offer PDF binary not found.' });
+      }
+
+      const fileInfo = files[0];
+      const totalSize = Number(fileInfo.length || 0);
+      const safeName = String(doc.fileName || `${slug}.pdf`).replace(/["\r\n]/g, '');
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+
+      const rangeHeader = req.headers.range;
+      if (rangeHeader && totalSize > 0) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+        if (match) {
+          const start = match[1] ? parseInt(match[1], 10) : 0;
+          const end = match[2] ? Math.min(parseInt(match[2], 10), totalSize - 1) : totalSize - 1;
+          if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= totalSize) {
+            res.setHeader('Content-Range', `bytes */${totalSize}`);
+            return res.status(416).end();
+          }
+
+          const chunkSize = end - start + 1;
+          res.status(206);
+          res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+          res.setHeader('Content-Length', String(chunkSize));
+
+          const rangeStream = bucket.openDownloadStream(fileId, {
+            start,
+            end: end + 1,
+          });
+          rangeStream.on('error', (streamErr) => {
+            if (!res.headersSent) {
+              res.status(500).json({ success: false, message: streamErr.message });
+            } else {
+              res.end();
+            }
+          });
+          return rangeStream.pipe(res);
+        }
+      }
+
+      if (totalSize > 0) {
+        res.setHeader('Content-Length', String(totalSize));
+      }
+
+      const downloadStream = bucket.openDownloadStream(fileId);
+      downloadStream.on('error', (streamErr) => {
+        if (!res.headersSent) {
+          res.status(500).json({ success: false, message: streamErr.message });
+        } else {
+          res.end();
+        }
+      });
+      return downloadStream.pipe(res);
+    }
+
+    if (doc.pdfUrl && doc.pdfUrl.startsWith('/uploads/')) {
+      const cleanPath = doc.pdfUrl.split('?')[0];
+      const localPath = path.join(__dirname, '../../', cleanPath);
+      if (fs.existsSync(localPath)) {
+        res.setHeader('Content-Type', 'application/pdf');
+        return res.sendFile(localPath);
+      }
+    }
+
+    return res.status(404).json({ success: false, message: 'Offer PDF file is missing.' });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
   }
 };
 
@@ -178,11 +318,11 @@ const deleteOfferPdf = async (req, res) => {
     if (!existing) {
       return res.status(404).json({ success: false, message: 'Offer PDF not found for this category.' });
     }
-    if (existing.pdfUrl) {
-      const oldPath = path.join(__dirname, '../../', existing.pdfUrl);
-      if (fs.existsSync(oldPath)) {
-        fs.unlink(oldPath, () => {});
-      }
+    if (existing.gridFsFileId) {
+      await deleteGridFsFile(existing.gridFsFileId);
+    }
+    if (existing.pdfUrl && existing.pdfUrl.startsWith('/uploads/')) {
+      removeLocalFileIfExists(existing.pdfUrl);
     }
     res.json({ success: true, message: 'Offer PDF removed.' });
   } catch (err) {
@@ -197,5 +337,6 @@ module.exports = {
   expireOffers,
   getOfferPdfs,
   uploadOfferPdf,
+  streamOfferPdf,
   deleteOfferPdf,
 };

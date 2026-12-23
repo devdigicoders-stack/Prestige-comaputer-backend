@@ -30,6 +30,7 @@ app.use(
       return callback(null, true); // Permissive in dev
     },
     credentials: true,
+    exposedHeaders: ['Accept-Ranges', 'Content-Range', 'Content-Length'],
   })
 );
 

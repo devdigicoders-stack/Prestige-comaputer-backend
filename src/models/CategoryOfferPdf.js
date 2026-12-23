@@ -25,6 +25,10 @@ const categoryOfferPdfSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    gridFsFileId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null,
+    },
   },
   { timestamps: true }
 );

@@ -10,6 +10,7 @@ const {
   triggerExpireOffers,
   getOfferPdfs,
   uploadOfferPdf,
+  streamOfferPdf,
   deleteOfferPdf,
 } = require('../controllers/offerController');
 
@@ -46,6 +47,7 @@ router.get('/expire', protect, authorize('admin'), triggerExpireOffers);
 
 // Category Offer PDF endpoints (Gaming, Pre-Owned, Business)
 router.get('/pdfs', getOfferPdfs);
+router.get('/pdfs/file/:categorySlug', streamOfferPdf);
 router.post('/pdfs', protect, authorize('admin', 'manager'), pdfUpload.single('pdf'), uploadOfferPdf);
 router.delete('/pdfs/:categorySlug', protect, authorize('admin', 'manager'), deleteOfferPdf);
 
