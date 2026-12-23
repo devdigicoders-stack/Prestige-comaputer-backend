@@ -25,6 +25,23 @@ const normalizeProductSkus = (value) => {
   return [...new Set(skus.map((sku) => sku.trim()).filter(Boolean))];
 };
 
+const fileToBase64DataUrl = (file) => {
+  if (!file) return null;
+  const buffer = file.buffer
+    ? file.buffer
+    : file.path && fs.existsSync(file.path)
+      ? fs.readFileSync(file.path)
+      : null;
+
+  if (file.path && fs.existsSync(file.path)) {
+    fs.unlink(file.path, () => {});
+  }
+  if (!buffer) return null;
+
+  const mimeType = file.mimetype || 'image/jpeg';
+  return `data:${mimeType};base64,${buffer.toString('base64')}`;
+};
+
 /**
  * @desc    Get all flyers (public gets active, admin gets all)
  * @route   GET /api/v1/flyers
@@ -174,7 +191,10 @@ const createFlyer = asyncHandler(async (req, res) => {
 
   let coverImage = req.body.coverImage || '/banner/product.png';
   if (req.file) {
-    coverImage = `/uploads/${req.file.filename}`;
+    const base64Image = fileToBase64DataUrl(req.file);
+    if (base64Image) {
+      coverImage = base64Image;
+    }
   } else if (isBannerMode && !req.body.coverImage) {
     throw new ApiError(400, 'Banner image is required');
   }
@@ -245,7 +265,10 @@ const updateFlyer = asyncHandler(async (req, res) => {
   const updateData = { ...req.body };
 
   if (req.file) {
-    updateData.coverImage = `/uploads/${req.file.filename}`;
+    const base64Image = fileToBase64DataUrl(req.file);
+    if (base64Image) {
+      updateData.coverImage = base64Image;
+    }
   }
 
   if (updateData.isBanner !== undefined) {
