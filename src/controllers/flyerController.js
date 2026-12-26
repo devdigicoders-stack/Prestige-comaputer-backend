@@ -25,6 +25,27 @@ const normalizeProductSkus = (value) => {
   return [...new Set(skus.map((sku) => sku.trim()).filter(Boolean))];
 };
 
+const deriveCategorySlug = (categorySlug, category, isBannerMode = false) => {
+  if (categorySlug && String(categorySlug).trim()) {
+    return String(categorySlug).trim().toLowerCase();
+  }
+  const label = String(category || '').toLowerCase();
+  if (label.includes('pre-owned') || label.includes('preowned')) return 'pre-owned';
+  if (label.includes('business') || label.includes('enterprise')) return 'business';
+  if (label.includes('accessor')) return 'accessories';
+  if (label.includes('all')) return 'all';
+  if (label.includes('gaming')) return 'gaming';
+  if (isBannerMode && (!label || label === 'banner')) return 'banner';
+  return label.split(' ')[0] || 'gaming';
+};
+
+const deriveFlyerLink = (link, categorySlug) => {
+  const trimmed = String(link || '').trim();
+  if (trimmed) return trimmed;
+  if (!categorySlug || categorySlug === 'all' || categorySlug === 'banner') return '/products';
+  return `/products?category=${categorySlug}`;
+};
+
 const fileToBase64DataUrl = (file) => {
   if (!file) return null;
   const buffer = file.buffer
@@ -224,6 +245,9 @@ const createFlyer = asyncHandler(async (req, res) => {
     }
   }
 
+  const resolvedCategorySlug = deriveCategorySlug(categorySlug, category, isBannerMode);
+  const resolvedLink = deriveFlyerLink(link, resolvedCategorySlug);
+
   const flyer = await Flyer.create({
     title: title ? String(title).trim() : (isBannerMode ? 'Home Banner' : ''),
     isBanner: isBannerMode,
@@ -233,13 +257,13 @@ const createFlyer = asyncHandler(async (req, res) => {
     issueNumber: issueNumber || (isBannerMode ? 'Banner' : 'Issue 01'),
     category: category || (isBannerMode ? 'Banner' : 'Gaming Division'),
     categoryAr: categoryAr || '',
-    categorySlug: (categorySlug || (category ? category.toLowerCase().split(' ')[0] : 'gaming')),
+    categorySlug: resolvedCategorySlug,
     accentColor: accentColor || '#C51630',
     bgBorder: bgBorder || '#fca5a5',
     coverImage,
     coverImageAr: coverImageAr || '',
     pdfUrl: pdfUrl || '',
-    link: link || '/products',
+    link: resolvedLink,
     productSkus: normalizedSkus,
     whatsappMessage: whatsappMessage || 'Hi Prestige Computers, I want information about this campaign.',
     isActive: isActive !== undefined ? (isActive === 'true' || isActive === true) : true,
@@ -320,6 +344,17 @@ const updateFlyer = asyncHandler(async (req, res) => {
     if (effectiveValidFrom && effectiveValidUntil && effectiveValidFrom > effectiveValidUntil) {
       throw new ApiError(400, 'Campaign start date must be on or before its expiry date');
     }
+  }
+
+  if (updateData.category !== undefined || updateData.categorySlug !== undefined) {
+    updateData.categorySlug = deriveCategorySlug(
+      updateData.categorySlug ?? flyer.categorySlug,
+      updateData.category ?? flyer.category,
+      targetIsBanner
+    );
+  }
+  if (updateData.link !== undefined && !String(updateData.link || '').trim()) {
+    updateData.link = deriveFlyerLink('', updateData.categorySlug ?? flyer.categorySlug);
   }
 
   const updated = await Flyer.findByIdAndUpdate(req.params.id, updateData, {

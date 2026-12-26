@@ -10,6 +10,58 @@ const { getDeliveryQuote } = require('../utils/deliveryRates');
 const sendEmail = require('../utils/sendEmail');
 const { isProductReadyForSale } = require('../utils/productEligibility');
 
+const ORDER_STATUS_AR = {
+  Confirmed: 'تم تأكيد الطلب',
+  Processing: 'قيد التجهيز والفحص',
+  Shipped: 'تم الشحن',
+  'Ready for Collection': 'جاهز للاستلام من المعرض',
+  'Out for Delivery': 'في طريقه للتوصيل',
+  Delivered: 'تم التوصيل',
+  Cancelled: 'تم إلغاء الطلب',
+};
+
+const PAYMENT_STATUS_AR = {
+  Pending: 'قيد الانتظار',
+  Paid: 'مدفوع',
+  Refunded: 'مسترد',
+  Failed: 'فشل الدفع',
+};
+
+const buildOrderEmail = (order, isStatusUpdate = false) => {
+  const isAr = order?.language === 'ar';
+  const baseUrl = process.env.CLIENT_URL || 'https://pcsdoha.net';
+  const trackLink = `${baseUrl}/track-order?id=${encodeURIComponent(order.orderNumber)}&email=${encodeURIComponent(order.customer?.email || '')}`;
+  const statusLabel = isAr ? (ORDER_STATUS_AR[order.orderStatus] || order.orderStatus) : order.orderStatus;
+  const paymentLabel = isAr ? (PAYMENT_STATUS_AR[order.paymentStatus] || order.paymentStatus) : order.paymentStatus;
+  const fulfilmentLabel = order.deliveryMethod === 'pickup'
+    ? (isAr ? 'الاستلام من المعرض (مول المرقاب)' : 'Showroom pickup (Al Mirqab Mall)')
+    : (isAr ? 'توصيل في قطر' : 'Qatar Delivery');
+
+  const itemLines = (order.orderItems || [])
+    .map((item) => `${item.name} × ${item.quantity} — QAR ${(Number(item.price) * Number(item.quantity)).toFixed(2)}`)
+    .join('\n');
+
+  if (isStatusUpdate) {
+    return {
+      subject: isAr
+        ? `بريستيج كمبيوترز — تحديث الطلب ${order.orderNumber}: ${statusLabel}`
+        : `Prestige Computers order ${order.orderNumber}: ${statusLabel}`,
+      text: isAr
+        ? `رقم الطلب: ${order.orderNumber}\nحالة الطلب: ${statusLabel}\nحالة الدفع: ${paymentLabel}\nطريقة الاستلام: ${fulfilmentLabel}\nالإجمالي: QAR ${Number(order.totalPrice || 0).toFixed(2)}\nتتبع الطلب: ${trackLink}`
+        : `Order: ${order.orderNumber}\nStatus: ${statusLabel}\nPayment status: ${paymentLabel}\nFulfilment: ${fulfilmentLabel}\nTotal: QAR ${Number(order.totalPrice || 0).toFixed(2)}\nTrack: ${trackLink}`,
+    };
+  }
+
+  return {
+    subject: isAr
+      ? `تأكيد طلب بريستيج كمبيوترز ${order.orderNumber}`
+      : `Prestige Computers order ${order.orderNumber}`,
+    text: isAr
+      ? `رقم الطلب: ${order.orderNumber}\nحالة الطلب: ${statusLabel}\nحالة الدفع: ${paymentLabel}\nطريقة الاستلام: ${fulfilmentLabel}\n\nالمنتجات:\n${itemLines}\n\nالمجموع الفرعي: QAR ${Number(order.itemsPrice || 0).toFixed(2)}\nالخصم: QAR ${Number(order.discountPrice || 0).toFixed(2)}\nالتوصيل: QAR ${Number(order.shippingPrice || 0).toFixed(2)}\nالإجمالي: QAR ${Number(order.totalPrice || 0).toFixed(2)}\n\nتتبع الطلب: ${trackLink}`
+      : `Order: ${order.orderNumber}\nStatus: ${statusLabel}\nPayment: ${paymentLabel}\nFulfilment: ${fulfilmentLabel}\n\nItems:\n${itemLines}\n\nSubtotal: QAR ${Number(order.itemsPrice || 0).toFixed(2)}\nDiscount: QAR ${Number(order.discountPrice || 0).toFixed(2)}\nDelivery: QAR ${Number(order.shippingPrice || 0).toFixed(2)}\nTotal: QAR ${Number(order.totalPrice || 0).toFixed(2)}\n\nTrack: ${trackLink}`,
+  };
+};
+
 /**
  * Generate human-friendly estimated delivery date string (3-4 days from now)
  */
@@ -442,17 +494,11 @@ const createOrder = asyncHandler(async (req, res) => {
     session.endSession();
   }
 
-  const itemLines = processedItems
-    .map((item) => `${item.name} x ${item.quantity} - QAR ${(item.price * item.quantity).toFixed(2)}`)
-    .join('\n');
+  const emailPayload = buildOrderEmail(order, false);
   await sendEmail({
     to: customerInfo.email,
-    subject: `Prestige Computers order ${order.orderNumber}`,
-    text:
-      `Order: ${order.orderNumber}\nStatus: ${order.orderStatus}\nPayment: ${order.paymentStatus}\n` +
-      `${itemLines}\nSubtotal: QAR ${calcItemsPrice.toFixed(2)}\nDiscount: QAR ${calculatedDiscount.toFixed(2)}\n` +
-      `Delivery: QAR ${calcShippingPrice.toFixed(2)}\nTotal: QAR ${calcTotalPrice.toFixed(2)}\n` +
-      `Track: ${process.env.CLIENT_URL || 'https://pcsdoha.net'}/track-order?id=${encodeURIComponent(order.orderNumber)}&email=${encodeURIComponent(customerInfo.email)}`,
+    subject: emailPayload.subject,
+    text: emailPayload.text,
   });
 
   return ApiResponse.created(res, order, 'Order placed successfully');
@@ -577,7 +623,7 @@ const trackOrderPublic = asyncHandler(async (req, res) => {
     {
       orderId: order.orderNumber,
       orderNumber: order.orderNumber,
-      placedDate: order.createdAt ? new Date(order.createdAt).toLocaleString('en-IN', {
+      placedDate: order.createdAt ? new Date(order.createdAt).toLocaleString('en-QA', {
         day: 'numeric',
         month: 'short',
         year: 'numeric',
@@ -727,6 +773,7 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
       Confirmed: 0,
       Processing: 1,
       Shipped: 2,
+      'Ready for Collection': 3,
       'Out for Delivery': 3,
       Delivered: 4,
     };
@@ -780,13 +827,11 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
 
   const updatedOrder = await order.save();
   if (orderStatus && orderStatus !== prevStatus) {
+    const statusEmail = buildOrderEmail(updatedOrder, true);
     await sendEmail({
-      to: order.customer?.email,
-      subject: `Prestige Computers order ${order.orderNumber}: ${orderStatus}`,
-      text:
-        `Order ${order.orderNumber} status: ${orderStatus}\n` +
-        `Payment status: ${order.paymentStatus}\n` +
-        `Track: ${(process.env.CLIENT_URL || 'https://pcsdoha.net')}/track-order?id=${encodeURIComponent(order.orderNumber)}&email=${encodeURIComponent(order.customer?.email || '')}`,
+      to: updatedOrder.customer?.email,
+      subject: statusEmail.subject,
+      text: statusEmail.text,
     });
   }
   return ApiResponse.success(res, updatedOrder, 'Order status updated successfully');
