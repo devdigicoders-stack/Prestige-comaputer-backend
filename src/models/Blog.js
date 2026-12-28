@@ -18,6 +18,12 @@ const blogSchema = new mongoose.Schema(
     isFeatured: { type: Boolean, default: false },
     readTime: { type: String, default: '5 min read' },
     views: { type: Number, default: 0 },
+    faqs: [
+      {
+        question: { type: String, trim: true, default: '' },
+        answer: { type: String, trim: true, default: '' },
+      },
+    ],
   },
   { timestamps: true }
 );

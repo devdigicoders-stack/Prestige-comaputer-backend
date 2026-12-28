@@ -19,6 +19,7 @@ const dashboardRoutes = require('./dashboardRoutes');
 const reportRoutes = require('./reportRoutes');
 const offerRoutes = require('./offerRoutes');
 const deliveryRoutes = require('./deliveryRoutes');
+const notificationRoutes = require('./notificationRoutes');
 
 // Mount sub-routes
 router.use('/dashboard', dashboardRoutes);
@@ -39,5 +40,6 @@ router.use('/coupons', couponRoutes);
 router.use('/policies', policyRoutes);
 router.use('/offers', offerRoutes);
 router.use('/delivery', deliveryRoutes);
+router.use('/notifications', notificationRoutes);
 
 module.exports = router;

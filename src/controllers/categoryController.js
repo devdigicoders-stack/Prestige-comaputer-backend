@@ -5,7 +5,11 @@ const Product = require('../models/Product');
 const ApiResponse = require('../utils/apiResponse');
 const ApiError = require('../utils/apiError');
 const asyncHandler = require('../utils/asyncHandler');
-const { fileToDataUri } = require('../middlewares/uploadMiddleware');
+const {
+  fileToDataUri,
+  compressDataUriIfNeeded,
+  IMAGE_PRESETS,
+} = require('../middlewares/uploadMiddleware');
 
 /**
  * Helper to slugify category name
@@ -181,8 +185,10 @@ const createCategory = asyncHandler(async (req, res) => {
   let imageName = req.body.imageName || '';
 
   if (req.file) {
-    imagePath = fileToDataUri(req.file);
+    imagePath = await fileToDataUri(req.file, IMAGE_PRESETS.category);
     imageName = req.file.originalname;
+  } else if (imagePath) {
+    imagePath = await compressDataUriIfNeeded(imagePath, IMAGE_PRESETS.category);
   }
 
   // Parse features if passed as JSON string from multipart form
@@ -286,10 +292,10 @@ const updateCategory = asyncHandler(async (req, res) => {
         }
       }
     }
-    category.image = fileToDataUri(req.file);
+    category.image = await fileToDataUri(req.file, IMAGE_PRESETS.category);
     category.imageName = req.file.originalname;
   } else if (req.body.image !== undefined) {
-    category.image = req.body.image;
+    category.image = await compressDataUriIfNeeded(req.body.image, IMAGE_PRESETS.category);
     if (req.body.imageName !== undefined) {
       category.imageName = req.body.imageName;
     }

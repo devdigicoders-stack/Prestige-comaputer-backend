@@ -2,6 +2,13 @@ const User = require('../models/User');
 const ApiResponse = require('../utils/apiResponse');
 const ApiError = require('../utils/apiError');
 const asyncHandler = require('../utils/asyncHandler');
+const { saveUserFcmToken } = require('../utils/notificationHelper');
+const {
+  fileToDataUri,
+  compressDataUriIfNeeded,
+} = require('../middlewares/uploadMiddleware');
+
+const AVATAR_IMAGE_OPTIONS = { maxWidth: 400, maxHeight: 400, quality: 80 };
 
 /**
  * @desc    Register a new user
@@ -9,7 +16,7 @@ const asyncHandler = require('../utils/asyncHandler');
  * @access  Public
  */
 const register = asyncHandler(async (req, res) => {
-  const { name, email, password, phone, mobile } = req.body;
+  const { name, email, password, phone, mobile, avatar, fcmToken } = req.body;
   const userPhone = phone || mobile || '';
 
   if (!name || !email || !password) {
@@ -22,12 +29,29 @@ const register = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'An account with this email address already exists. Please log in.');
   }
 
+  let savedAvatar = '';
+  if (req.file) {
+    savedAvatar = await fileToDataUri(req.file, AVATAR_IMAGE_OPTIONS);
+  } else if (typeof avatar === 'string' && avatar.trim() && !avatar.trim().startsWith('blob:')) {
+    savedAvatar = await compressDataUriIfNeeded(avatar.trim(), AVATAR_IMAGE_OPTIONS);
+  }
+
   const user = await User.create({
     name: name.trim(),
     email: cleanEmail,
     password,
     phone: userPhone.trim(),
+    avatar: savedAvatar,
   });
+
+  if (fcmToken) {
+    await saveUserFcmToken({
+      userId: user._id,
+      email: user.email,
+      fcmToken,
+      userAgent: req.get('user-agent'),
+    });
+  }
 
   const token = user.generateAuthToken();
 
@@ -50,7 +74,7 @@ const register = asyncHandler(async (req, res) => {
  * @access  Public
  */
 const login = asyncHandler(async (req, res) => {
-  const { email, identifier, password } = req.body;
+  const { email, identifier, password, fcmToken } = req.body;
   const input = (email || identifier || '').trim();
 
   if (!input || !password) {
@@ -80,6 +104,15 @@ const login = asyncHandler(async (req, res) => {
   }
 
   const token = user.generateAuthToken();
+
+  if (fcmToken) {
+    await saveUserFcmToken({
+      userId: user._id,
+      email: user.email,
+      fcmToken,
+      userAgent: req.get('user-agent'),
+    });
+  }
 
   const userResponse = {
     _id: user._id,
@@ -142,14 +175,31 @@ const getUserAddresses = asyncHandler(async (req, res) => {
  * @access  Private
  */
 const addUserAddress = asyncHandler(async (req, res) => {
-  const { name, phone, street, city, state = 'Doha', postalCode = 'Doha', country = 'Qatar', type = 'Home', isDefault = false } = req.body;
+  const {
+    name,
+    phone,
+    street,
+    area = '',
+    zone = '',
+    building = '',
+    unit = '',
+    instructions = '',
+    city,
+    state = 'Doha',
+    postalCode = 'Doha',
+    country = 'Qatar',
+    type = 'Home',
+    isDefault = false,
+  } = req.body;
   const user = await User.findById(req.user._id);
   if (!user) {
     throw new ApiError(404, 'User account not found');
   }
 
-  if (!street || !city) {
-    throw new ApiError(400, 'Street address and City are required');
+  const resolvedCity = (city || area || 'Doha').trim();
+  const resolvedStreet = String(street || '').trim();
+  if (!resolvedStreet || !resolvedCity) {
+    throw new ApiError(400, 'Street address and Area / City are required');
   }
 
   // If new address is marked as default or it is the first address, clear other defaults
@@ -162,10 +212,15 @@ const addUserAddress = asyncHandler(async (req, res) => {
   const newAddress = {
     name: (name || user.name || '').trim(),
     phone: (phone || user.phone || '').trim(),
-    street: street.trim(),
-    city: city.trim(),
-    state: (state || 'Doha').trim(),
-    postalCode: (postalCode || '208001').trim(),
+    street: resolvedStreet,
+    area: String(area || resolvedCity).trim(),
+    zone: String(zone || '').trim(),
+    building: String(building || '').trim(),
+    unit: String(unit || '').trim(),
+    instructions: String(instructions || '').trim(),
+    city: resolvedCity,
+    state: (state || resolvedCity || 'Doha').trim(),
+    postalCode: (postalCode || String(zone || 'Doha')).trim(),
     country: country.trim(),
     type: type || 'Home',
     isDefault: isDefault || !user.addresses || user.addresses.length === 0,
@@ -261,7 +316,17 @@ const updateProfile = asyncHandler(async (req, res) => {
   if (gstin !== undefined) user.gstin = gstin.trim();
   if (city !== undefined) user.city = city.trim();
   if (address !== undefined) user.address = address.trim();
-  if (avatar !== undefined) user.avatar = avatar;
+
+  if (req.file) {
+    user.avatar = await fileToDataUri(req.file, AVATAR_IMAGE_OPTIONS);
+  } else if (avatar !== undefined) {
+    const trimmedAvatar = typeof avatar === 'string' ? avatar.trim() : '';
+    if (!trimmedAvatar) {
+      user.avatar = '';
+    } else if (!trimmedAvatar.startsWith('blob:')) {
+      user.avatar = await compressDataUriIfNeeded(trimmedAvatar, AVATAR_IMAGE_OPTIONS);
+    }
+  }
 
   const updatedUser = await user.save();
   return ApiResponse.success(res, updatedUser, 'Profile updated successfully');

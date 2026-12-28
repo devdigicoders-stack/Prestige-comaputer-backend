@@ -33,6 +33,16 @@ exports.getBlogs = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { blogs, total, page, pages: Math.ceil(total / limit), categories } });
 });
 
+function normalizeFaqs(rawFaqs) {
+  if (!Array.isArray(rawFaqs)) return [];
+  return rawFaqs
+    .map((item) => ({
+      question: String(item?.question || '').trim(),
+      answer: String(item?.answer || '').trim(),
+    }))
+    .filter((item) => item.question && item.answer);
+}
+
 // GET /api/v1/blogs/:slug - public
 exports.getBlogBySlug = asyncHandler(async (req, res) => {
   const blog = await Blog.findOneAndUpdate(
@@ -42,9 +52,22 @@ exports.getBlogBySlug = asyncHandler(async (req, res) => {
   ).lean();
   if (!blog) throw new ApiError(404, 'Blog post not found');
 
-  const related = await Blog.find({
+  const sameCategory = await Blog.find({
     status: 'published', category: blog.category, _id: { $ne: blog._id }
-  }).sort({ createdAt: -1 }).limit(3).lean();
+  }).sort({ createdAt: -1 }).limit(4).lean();
+
+  let related = sameCategory;
+  if (related.length < 4) {
+    const excludeIds = [blog._id, ...related.map((b) => b._id)];
+    const extra = await Blog.find({
+      status: 'published',
+      _id: { $nin: excludeIds },
+    })
+      .sort({ createdAt: -1 })
+      .limit(4 - related.length)
+      .lean();
+    related = [...related, ...extra];
+  }
 
   res.json({ success: true, data: { blog, related } });
 });
@@ -95,6 +118,9 @@ exports.createBlog = asyncHandler(async (req, res) => {
   if (typeof payload.tags === 'string') {
     payload.tags = payload.tags.split(',').map((t) => t.trim()).filter(Boolean);
   }
+  if (payload.faqs !== undefined) {
+    payload.faqs = normalizeFaqs(payload.faqs);
+  }
   const blog = await Blog.create(payload);
   res.status(201).json({ success: true, data: blog, message: 'Blog created successfully' });
 });
@@ -104,6 +130,9 @@ exports.updateBlog = asyncHandler(async (req, res) => {
   const payload = { ...req.body };
   if (typeof payload.tags === 'string') {
     payload.tags = payload.tags.split(',').map((t) => t.trim()).filter(Boolean);
+  }
+  if (payload.faqs !== undefined) {
+    payload.faqs = normalizeFaqs(payload.faqs);
   }
   const blog = await Blog.findByIdAndUpdate(req.params.id, payload, { new: true, runValidators: true });
   if (!blog) throw new ApiError(404, 'Blog not found');

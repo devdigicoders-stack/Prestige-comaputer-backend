@@ -23,15 +23,16 @@ const {
   logout,
 } = require('../controllers/authController');
 const { protect } = require('../middlewares/authMiddleware');
+const { uploadMemory } = require('../middlewares/uploadMiddleware');
 
-router.post('/register', register);
+router.post('/register', uploadMemory.single('avatar'), register);
 router.post('/login', login);
 router.post('/forgot-password', forgotPassword);
 router.post('/verify-reset-code', verifyResetCode);
 router.post('/reset-password', resetPassword);
 router.post('/logout', protect, logout);
 router.get('/me', protect, getMe);
-router.put('/profile', protect, updateProfile);
+router.put('/profile', protect, uploadMemory.single('avatar'), updateProfile);
 router.put('/change-password', protect, changePassword);
 
 // Address Management in Database (Protected)

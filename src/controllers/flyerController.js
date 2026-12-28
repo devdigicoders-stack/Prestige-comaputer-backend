@@ -5,6 +5,11 @@ const Product = require('../models/Product');
 const ApiResponse = require('../utils/apiResponse');
 const ApiError = require('../utils/apiError');
 const asyncHandler = require('../utils/asyncHandler');
+const {
+  fileToDataUri,
+  compressDataUriIfNeeded,
+  IMAGE_PRESETS,
+} = require('../middlewares/uploadMiddleware');
 
 const parseQatarDate = (value, endOfDay = false) => {
   if (!value) return null;
@@ -46,21 +51,15 @@ const deriveFlyerLink = (link, categorySlug) => {
   return `/products?category=${categorySlug}`;
 };
 
-const fileToBase64DataUrl = (file) => {
+const fileToBase64DataUrl = async (file, isBannerMode = false) => {
   if (!file) return null;
-  const buffer = file.buffer
-    ? file.buffer
-    : file.path && fs.existsSync(file.path)
-      ? fs.readFileSync(file.path)
-      : null;
+  const preset = isBannerMode ? IMAGE_PRESETS.banner : IMAGE_PRESETS.product;
+  const dataUri = await fileToDataUri(file, preset);
 
   if (file.path && fs.existsSync(file.path)) {
     fs.unlink(file.path, () => {});
   }
-  if (!buffer) return null;
-
-  const mimeType = file.mimetype || 'image/jpeg';
-  return `data:${mimeType};base64,${buffer.toString('base64')}`;
+  return dataUri || null;
 };
 
 /**
@@ -210,15 +209,21 @@ const createFlyer = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'Flyer title is required');
   }
 
+  const imagePreset = isBannerMode ? IMAGE_PRESETS.banner : IMAGE_PRESETS.product;
   let coverImage = req.body.coverImage || '/banner/product.png';
   if (req.file) {
-    const base64Image = fileToBase64DataUrl(req.file);
+    const base64Image = await fileToBase64DataUrl(req.file, isBannerMode);
     if (base64Image) {
       coverImage = base64Image;
     }
   } else if (isBannerMode && !req.body.coverImage) {
     throw new ApiError(400, 'Banner image is required');
+  } else if (coverImage) {
+    coverImage = await compressDataUriIfNeeded(coverImage, imagePreset);
   }
+  const compressedCoverImageAr = coverImageAr
+    ? await compressDataUriIfNeeded(coverImageAr, imagePreset)
+    : '';
 
   let parsedValidUntil = null;
   let parsedValidFrom = null;
@@ -261,7 +266,7 @@ const createFlyer = asyncHandler(async (req, res) => {
     accentColor: accentColor || '#C51630',
     bgBorder: bgBorder || '#fca5a5',
     coverImage,
-    coverImageAr: coverImageAr || '',
+    coverImageAr: compressedCoverImageAr,
     pdfUrl: pdfUrl || '',
     link: resolvedLink,
     productSkus: normalizedSkus,
@@ -288,11 +293,22 @@ const updateFlyer = asyncHandler(async (req, res) => {
 
   const updateData = { ...req.body };
 
+  const targetIsBannerPre =
+    updateData.isBanner !== undefined
+      ? updateData.isBanner === 'true' || updateData.isBanner === true
+      : Boolean(flyer.isBanner);
+  const imagePreset = targetIsBannerPre ? IMAGE_PRESETS.banner : IMAGE_PRESETS.product;
+
   if (req.file) {
-    const base64Image = fileToBase64DataUrl(req.file);
+    const base64Image = await fileToBase64DataUrl(req.file, targetIsBannerPre);
     if (base64Image) {
       updateData.coverImage = base64Image;
     }
+  } else if (updateData.coverImage) {
+    updateData.coverImage = await compressDataUriIfNeeded(updateData.coverImage, imagePreset);
+  }
+  if (updateData.coverImageAr) {
+    updateData.coverImageAr = await compressDataUriIfNeeded(updateData.coverImageAr, imagePreset);
   }
 
   if (updateData.isBanner !== undefined) {

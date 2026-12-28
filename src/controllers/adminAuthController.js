@@ -4,6 +4,7 @@ const User = require('../models/User');
 const ApiResponse = require('../utils/apiResponse');
 const ApiError = require('../utils/apiError');
 const asyncHandler = require('../utils/asyncHandler');
+const { saveUserFcmToken } = require('../utils/notificationHelper');
 
 /**
  * Format admin user object for response (stripping sensitive data)
@@ -28,7 +29,7 @@ const formatAdminResponse = (user) => {
  * @access  Public (or protected by master secret in production)
  */
 const adminRegister = asyncHandler(async (req, res) => {
-  const { name, email, password, phone, role = 'admin' } = req.body;
+  const { name, email, password, phone, role = 'admin', fcmToken } = req.body;
 
   // Basic validation
   if (!name || !email || !password) {
@@ -57,6 +58,15 @@ const adminRegister = asyncHandler(async (req, res) => {
 
   const token = newAdmin.generateAuthToken();
 
+  if (fcmToken) {
+    await saveUserFcmToken({
+      userId: newAdmin._id,
+      email: newAdmin.email,
+      fcmToken,
+      userAgent: req.get('user-agent'),
+    });
+  }
+
   return ApiResponse.created(
     res,
     {
@@ -73,7 +83,7 @@ const adminRegister = asyncHandler(async (req, res) => {
  * @access  Public
  */
 const adminLogin = asyncHandler(async (req, res) => {
-  const { email, password } = req.body;
+  const { email, password, fcmToken } = req.body;
 
   if (!email || !password) {
     throw new ApiError(400, 'Please provide both email and password.');
@@ -106,6 +116,15 @@ const adminLogin = asyncHandler(async (req, res) => {
 
   // Generate JWT token
   const token = user.generateAuthToken();
+
+  if (fcmToken) {
+    await saveUserFcmToken({
+      userId: user._id,
+      email: user.email,
+      fcmToken,
+      userAgent: req.get('user-agent'),
+    });
+  }
 
   // Set HTTP-only cookie for secure browser access
   const cookieOptions = {

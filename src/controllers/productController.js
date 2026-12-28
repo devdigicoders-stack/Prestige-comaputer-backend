@@ -7,7 +7,12 @@ const ApiResponse = require('../utils/apiResponse');
 const ApiError = require('../utils/apiError');
 const asyncHandler = require('../utils/asyncHandler');
 const { isProductReadyForSale } = require('../utils/productEligibility');
-const { fileToDataUri } = require('../middlewares/uploadMiddleware');
+const { createNewProductNotification } = require('../utils/notificationHelper');
+const {
+  fileToDataUri,
+  compressDataUriIfNeeded,
+  IMAGE_PRESETS,
+} = require('../middlewares/uploadMiddleware');
 
 /**
  * Helper to safely delete local uploaded image file from disk
@@ -73,6 +78,7 @@ const assertProductDescription = (description) => {
 
 const PUBLIC_PRODUCT_EXCLUSIONS = [
   '-type',
+  '-stockHistory',
   '-rentPrice',
   '-rentPerMonth',
   '-deposit',
@@ -313,6 +319,26 @@ const getFeaturedProducts = asyncHandler(async (req, res) => {
 });
 
 /**
+ * @desc    Get latest active products (default 8)
+ * @route   GET /api/v1/products/latest
+ * @access  Public
+ */
+const getLatestProducts = asyncHandler(async (req, res) => {
+  const limitNum = Math.min(20, Math.max(1, parseInt(req.query.limit, 10) || 8));
+
+  const products = await Product.find({
+    status: 'Active',
+    type: { $ne: 'Rent Only' },
+  })
+    .select(PUBLIC_PRODUCT_EXCLUSIONS)
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(limitNum)
+    .lean();
+
+  return ApiResponse.success(res, products, 'Latest products fetched successfully');
+});
+
+/**
  * @desc    Get single product by ID or Slug with related products
  * @route   GET /api/v1/products/:idOrSlug
  * @access  Public
@@ -370,18 +396,21 @@ const isAllowedImageValue = (img) =>
   img.trim().length > 0 &&
   !img.startsWith('blob:');
 
-const extractUploadedImages = (req) => {
+const extractUploadedImages = async (req) => {
   if (req.files && Array.isArray(req.files) && req.files.length > 0) {
-    return req.files.map(fileToDataUri).filter(Boolean);
+    const uris = await Promise.all(
+      req.files.map((file) => fileToDataUri(file, IMAGE_PRESETS.product))
+    );
+    return uris.filter(Boolean);
   }
   if (req.file) {
-    const uri = fileToDataUri(req.file);
+    const uri = await fileToDataUri(req.file, IMAGE_PRESETS.product);
     return uri ? [uri] : [];
   }
   return [];
 };
 
-const parsePassedImages = (rawImages, fallbackImages = []) => {
+const parsePassedImages = async (rawImages, fallbackImages = []) => {
   if (rawImages === undefined || rawImages === null) {
     return fallbackImages;
   }
@@ -396,9 +425,13 @@ const parsePassedImages = (rawImages, fallbackImages = []) => {
       list = [rawImages];
     }
   }
-  return list
+  const filtered = list
     .map((img) => (typeof img === 'object' && img?.url ? img.url : img))
     .filter(isAllowedImageValue);
+
+  return Promise.all(
+    filtered.map((img) => compressDataUriIfNeeded(img, IMAGE_PRESETS.product))
+  );
 };
 
 /**
@@ -437,13 +470,17 @@ const createProduct = asyncHandler(async (req, res) => {
     }
   }
 
-  // Convert uploaded files to Base64 data URIs and keep any valid passed images
-  const uploadedImageUrls = extractUploadedImages(req);
-  const existingImages = parsePassedImages(payload.images, []);
+  // Convert uploaded files to compressed WebP Base64 data URIs and keep any valid passed images
+  const [uploadedImageUrls, existingImages] = await Promise.all([
+    extractUploadedImages(req),
+    parsePassedImages(payload.images, []),
+  ]);
 
   payload.images = [...uploadedImageUrls, ...existingImages];
   if (payload.images.length > 0 && !payload.image) {
     payload.image = payload.images[0];
+  } else if (payload.image) {
+    payload.image = await compressDataUriIfNeeded(payload.image, IMAGE_PRESETS.product);
   }
 
   // Generate slug if not provided
@@ -499,6 +536,9 @@ const createProduct = asyncHandler(async (req, res) => {
   // Sync category count
   syncCategoryCounts([product.category, product.categorySlug]);
 
+  // Notify customers about new active product arrival
+  await createNewProductNotification(product);
+
   return ApiResponse.created(res, product, 'Product created successfully');
 });
 
@@ -544,12 +584,17 @@ const updateProduct = asyncHandler(async (req, res) => {
     }
   }
 
-  // Convert newly uploaded files to Base64 data URIs and retain saved images
-  const newlyUploaded = extractUploadedImages(req);
-  const retainedImages = parsePassedImages(payload.images, existingProduct.images || []);
+  // Convert newly uploaded files to compressed WebP Base64 data URIs and retain saved images
+  const [newlyUploaded, retainedImages] = await Promise.all([
+    extractUploadedImages(req),
+    parsePassedImages(payload.images, existingProduct.images || []),
+  ]);
 
   payload.images = [...newlyUploaded, ...retainedImages];
   payload.image = payload.images[0] || payload.image || existingProduct.image;
+  if (payload.image) {
+    payload.image = await compressDataUriIfNeeded(payload.image, IMAGE_PRESETS.product);
+  }
 
   // Sync category if changed
   if (payload.category && payload.category !== existingProduct.category?.toString()) {
@@ -841,6 +886,7 @@ const getProductStockHistory = asyncHandler(async (req, res) => {
 module.exports = {
   getProducts,
   getFeaturedProducts,
+  getLatestProducts,
   getProductByIdOrSlug,
   createProduct,
   updateProduct,

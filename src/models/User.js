@@ -7,6 +7,11 @@ const addressSchema = new mongoose.Schema(
     name: { type: String, trim: true },
     phone: { type: String, trim: true },
     street: { type: String, trim: true },
+    area: { type: String, trim: true, default: '' },
+    zone: { type: String, trim: true, default: '' },
+    building: { type: String, trim: true, default: '' },
+    unit: { type: String, trim: true, default: '' },
+    instructions: { type: String, trim: true, default: '' },
     city: { type: String, trim: true },
     state: { type: String, trim: true },
     postalCode: { type: String, trim: true },
@@ -128,6 +133,10 @@ const userSchema = new mongoose.Schema(
       rentalReminders: { type: Boolean, default: true },
       promotionalOffers: { type: Boolean, default: false },
       priceDropAlerts: { type: Boolean, default: true },
+    },
+    fcmTokens: {
+      type: [String],
+      default: [],
     },
     addresses: [addressSchema],
     isActive: {

@@ -11,7 +11,11 @@ router.post('/', protect, authorize('admin'), upload.single('file'), asyncHandle
     throw new ApiError(400, 'No file uploaded');
   }
 
-  const fileUrl = `/uploads/${req.file.filename}`;
+  const optimizedFilename = await upload.compressDiskFileToWebp(
+    req.file,
+    upload.IMAGE_PRESETS.banner
+  );
+  const fileUrl = `/uploads/${optimizedFilename}`;
   res.json({
     success: true,
     data: fileUrl,

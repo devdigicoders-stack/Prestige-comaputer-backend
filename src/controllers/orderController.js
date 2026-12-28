@@ -9,6 +9,10 @@ const asyncHandler = require('../utils/asyncHandler');
 const { getDeliveryQuote } = require('../utils/deliveryRates');
 const sendEmail = require('../utils/sendEmail');
 const { isProductReadyForSale } = require('../utils/productEligibility');
+const {
+  createOrderNotification,
+  createAdminNewOrderNotification,
+} = require('../utils/notificationHelper');
 
 const ORDER_STATUS_AR = {
   Confirmed: 'تم تأكيد الطلب',
@@ -234,9 +238,6 @@ const createOrder = asyncHandler(async (req, res) => {
   const serverDeliveryQuote = deliveryMethod === 'pickup'
     ? null
     : getDeliveryQuote(shippingAddress?.area, shippingAddress?.zone);
-  if (deliveryMethod !== 'pickup' && !serverDeliveryQuote) {
-    throw new ApiError(409, 'Delivery is unavailable for this Qatar area and zone');
-  }
 
   // Generate unique order number e.g. PCS-2026-89421
   const year = new Date().getFullYear();
@@ -254,7 +255,7 @@ const createOrder = asyncHandler(async (req, res) => {
     0
   );
   let preflightDiscount = 0;
-  let preflightShipping = deliveryMethod === 'pickup' ? 0 : serverDeliveryQuote.fee;
+  let preflightShipping = deliveryMethod === 'pickup' ? 0 : Number(serverDeliveryQuote?.fee || 0);
   let preflightCouponDetails = null;
   const preflightCode = (couponCode || coupon?.code || '').trim().toUpperCase();
   if (preflightCode) {
@@ -335,7 +336,7 @@ const createOrder = asyncHandler(async (req, res) => {
         itemData.image = prod.image || prod.images?.[0] || '';
         itemData.stockCode = prod.sku;
         itemData.specs = prod.specs || {};
-        itemData.condition = prod.condition;
+        itemData.condition = ['Brand-New', 'Pre-Owned'].includes(prod.condition) ? prod.condition : '';
 
         const prevStock = prod.stock || 0;
         const newStock = prevStock - qty;
@@ -417,7 +418,7 @@ const createOrder = asyncHandler(async (req, res) => {
     paidAt: isPrepaid ? new Date() : null,
     estimatedDelivery: deliveryMethod === 'pickup'
       ? 'Pickup readiness will be confirmed by the store'
-      : serverDeliveryQuote.window || getEstimatedDeliveryDate(deliveryMethod),
+      : serverDeliveryQuote?.window || getEstimatedDeliveryDate(deliveryMethod),
     timeline: buildInitialTimeline(deliveryMethod),
   }], { session });
   } catch (orderError) {
@@ -500,6 +501,9 @@ const createOrder = asyncHandler(async (req, res) => {
     subject: emailPayload.subject,
     text: emailPayload.text,
   });
+
+  await createOrderNotification(order, order.orderStatus || 'Confirmed', true);
+  await createAdminNewOrderNotification(order);
 
   return ApiResponse.created(res, order, 'Order placed successfully');
 });
@@ -833,6 +837,7 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
       subject: statusEmail.subject,
       text: statusEmail.text,
     });
+    await createOrderNotification(updatedOrder, orderStatus, false);
   }
   return ApiResponse.success(res, updatedOrder, 'Order status updated successfully');
 });

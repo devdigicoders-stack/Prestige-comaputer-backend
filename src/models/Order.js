@@ -15,7 +15,7 @@ const orderItemSchema = new mongoose.Schema(
     price: { type: Number, required: true },
     quantity: { type: Number, required: true, default: 1 },
     specs: { type: mongoose.Schema.Types.Mixed, default: '' },
-    condition: { type: String, enum: ['Brand-New', 'Pre-Owned'], default: '' },
+    condition: { type: String, enum: ['', 'Brand-New', 'Pre-Owned'], default: '' },
   },
   { _id: false }
 );

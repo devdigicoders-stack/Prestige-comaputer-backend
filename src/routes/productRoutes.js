@@ -3,6 +3,7 @@ const router = express.Router();
 const {
   getProducts,
   getFeaturedProducts,
+  getLatestProducts,
   getProductByIdOrSlug,
   createProduct,
   updateProduct,
@@ -18,6 +19,7 @@ const { uploadMemory } = require('../middlewares/uploadMiddleware');
 // Public routes
 router.get('/', getProducts);
 router.get('/featured', getFeaturedProducts);
+router.get('/latest', getLatestProducts);
 router.get('/:id', getProductByIdOrSlug);
 router.get('/slug/:id', getProductByIdOrSlug);
 
