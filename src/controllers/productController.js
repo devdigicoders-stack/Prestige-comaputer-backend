@@ -7,6 +7,7 @@ const ApiResponse = require('../utils/apiResponse');
 const ApiError = require('../utils/apiError');
 const asyncHandler = require('../utils/asyncHandler');
 const { isProductReadyForSale } = require('../utils/productEligibility');
+const { fileToDataUri } = require('../middlewares/uploadMiddleware');
 
 /**
  * Helper to safely delete local uploaded image file from disk
@@ -364,8 +365,44 @@ const getProductByIdOrSlug = asyncHandler(async (req, res) => {
   );
 });
 
+const isAllowedImageValue = (img) =>
+  typeof img === 'string' &&
+  img.trim().length > 0 &&
+  !img.startsWith('blob:');
+
+const extractUploadedImages = (req) => {
+  if (req.files && Array.isArray(req.files) && req.files.length > 0) {
+    return req.files.map(fileToDataUri).filter(Boolean);
+  }
+  if (req.file) {
+    const uri = fileToDataUri(req.file);
+    return uri ? [uri] : [];
+  }
+  return [];
+};
+
+const parsePassedImages = (rawImages, fallbackImages = []) => {
+  if (rawImages === undefined || rawImages === null) {
+    return fallbackImages;
+  }
+  let list = [];
+  if (Array.isArray(rawImages)) {
+    list = rawImages;
+  } else if (typeof rawImages === 'string') {
+    try {
+      const parsed = JSON.parse(rawImages);
+      list = Array.isArray(parsed) ? parsed : [rawImages];
+    } catch {
+      list = [rawImages];
+    }
+  }
+  return list
+    .map((img) => (typeof img === 'object' && img?.url ? img.url : img))
+    .filter(isAllowedImageValue);
+};
+
 /**
- * @desc    Create new product (supports multipart/form-data images or JSON)
+ * @desc    Create new product (supports multipart/form-data images saved as Base64 or JSON)
  * @route   POST /api/v1/products
  * @access  Private/Admin
  */
@@ -400,34 +437,9 @@ const createProduct = asyncHandler(async (req, res) => {
     }
   }
 
-  // If images were uploaded via Multer
-  let uploadedImageUrls = [];
-  if (req.files && Array.isArray(req.files) && req.files.length > 0) {
-    uploadedImageUrls = req.files.map((file) => `/uploads/${file.filename}`);
-  } else if (req.file) {
-    uploadedImageUrls = [`/uploads/${req.file.filename}`];
-  }
-
-  // Handle existing or passed images
-  let existingImages = [];
-  if (payload.images) {
-    if (Array.isArray(payload.images)) {
-      existingImages = payload.images
-        .map((img) => (typeof img === 'object' && img?.url ? img.url : img))
-        .filter((img) => typeof img === 'string' && !img.startsWith('data:'));
-    } else if (typeof payload.images === 'string') {
-      try {
-        const parsed = JSON.parse(payload.images);
-        if (Array.isArray(parsed)) {
-          existingImages = parsed
-            .map((img) => (typeof img === 'object' && img?.url ? img.url : img))
-            .filter((img) => typeof img === 'string' && !img.startsWith('data:'));
-        }
-      } catch {
-        if (!payload.images.startsWith('data:')) existingImages = [payload.images];
-      }
-    }
-  }
+  // Convert uploaded files to Base64 data URIs and keep any valid passed images
+  const uploadedImageUrls = extractUploadedImages(req);
+  const existingImages = parsePassedImages(payload.images, []);
 
   payload.images = [...uploadedImageUrls, ...existingImages];
   if (payload.images.length > 0 && !payload.image) {
@@ -532,36 +544,9 @@ const updateProduct = asyncHandler(async (req, res) => {
     }
   }
 
-  // Handle uploaded images
-  let newlyUploaded = [];
-  if (req.files && Array.isArray(req.files) && req.files.length > 0) {
-    newlyUploaded = req.files.map((file) => `/uploads/${file.filename}`);
-  } else if (req.file) {
-    newlyUploaded = [`/uploads/${req.file.filename}`];
-  }
-
-  // Handle retained images
-  let retainedImages = [];
-  if (payload.images) {
-    if (Array.isArray(payload.images)) {
-      retainedImages = payload.images
-        .map((img) => (typeof img === 'object' && img?.url ? img.url : img))
-        .filter((img) => typeof img === 'string' && !img.startsWith('data:'));
-    } else if (typeof payload.images === 'string') {
-      try {
-        const parsed = JSON.parse(payload.images);
-        if (Array.isArray(parsed)) {
-          retainedImages = parsed
-            .map((img) => (typeof img === 'object' && img?.url ? img.url : img))
-            .filter((img) => typeof img === 'string' && !img.startsWith('data:'));
-        }
-      } catch {
-        if (!payload.images.startsWith('data:')) retainedImages = [payload.images];
-      }
-    }
-  } else {
-    retainedImages = existingProduct.images || [];
-  }
+  // Convert newly uploaded files to Base64 data URIs and retain saved images
+  const newlyUploaded = extractUploadedImages(req);
+  const retainedImages = parsePassedImages(payload.images, existingProduct.images || []);
 
   payload.images = [...newlyUploaded, ...retainedImages];
   payload.image = payload.images[0] || payload.image || existingProduct.image;

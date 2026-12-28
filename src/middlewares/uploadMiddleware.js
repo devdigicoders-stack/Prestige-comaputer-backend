@@ -23,20 +23,48 @@ const storage = multer.diskStorage({
 
 // Image File Filter
 const fileFilter = (req, file, cb) => {
-  const allowedMimeTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/svg+xml'];
+  const allowedMimeTypes = [
+    'image/jpeg',
+    'image/jpg',
+    'image/pjpeg',
+    'image/png',
+    'image/webp',
+    'image/avif',
+    'image/svg+xml',
+  ];
   if (allowedMimeTypes.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(new ApiError(400, 'Invalid file type. Only JPG, PNG, WEBP, and SVG images are allowed!'), false);
+    cb(new ApiError(400, 'Invalid file type. Only JPG, PNG, WEBP, AVIF, and SVG images are allowed!'), false);
   }
 };
 
 const upload = multer({
   storage,
   limits: {
-    fileSize: 5 * 1024 * 1024, // 5MB limit
+    fileSize: 12 * 1024 * 1024, // 12MB limit
+    fieldSize: 16 * 1024 * 1024,
   },
   fileFilter,
 });
+
+// Memory storage for saving Category, Product, and Flyer images as Base64 data URIs in MongoDB
+const uploadMemory = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 12 * 1024 * 1024, // 12MB limit
+    fieldSize: 16 * 1024 * 1024,
+  },
+  fileFilter,
+});
+
+const fileToDataUri = (file) => {
+  if (!file || !file.buffer) return '';
+  const mimeType = file.mimetype || 'image/jpeg';
+  return `data:${mimeType};base64,${file.buffer.toString('base64')}`;
+};
+
+upload.uploadMemory = uploadMemory;
+upload.fileToDataUri = fileToDataUri;
 
 module.exports = upload;

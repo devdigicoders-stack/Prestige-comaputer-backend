@@ -5,6 +5,7 @@ const Product = require('../models/Product');
 const ApiResponse = require('../utils/apiResponse');
 const ApiError = require('../utils/apiError');
 const asyncHandler = require('../utils/asyncHandler');
+const { fileToDataUri } = require('../middlewares/uploadMiddleware');
 
 /**
  * Helper to slugify category name
@@ -175,12 +176,12 @@ const createCategory = asyncHandler(async (req, res) => {
     throw new ApiError(409, 'A category with this name or slug already exists.');
   }
 
-  // Dynamic image upload handling
+  // Dynamic Base64 image upload handling (saved directly in MongoDB)
   let imagePath = req.body.image || '';
   let imageName = req.body.imageName || '';
 
   if (req.file) {
-    imagePath = `/uploads/${req.file.filename}`;
+    imagePath = fileToDataUri(req.file);
     imageName = req.file.originalname;
   }
 
@@ -273,9 +274,8 @@ const updateCategory = asyncHandler(async (req, res) => {
     category.features = Array.isArray(parsedFeatures) ? parsedFeatures : [];
   }
 
-  // Dynamic Image Replacement
+  // Dynamic Base64 Image Replacement
   if (req.file) {
-    // Delete old local file
     if (category.image && category.image.startsWith('/uploads/')) {
       const oldPath = path.join(__dirname, '../../', category.image);
       if (fs.existsSync(oldPath)) {
@@ -286,7 +286,7 @@ const updateCategory = asyncHandler(async (req, res) => {
         }
       }
     }
-    category.image = `/uploads/${req.file.filename}`;
+    category.image = fileToDataUri(req.file);
     category.imageName = req.file.originalname;
   } else if (req.body.image !== undefined) {
     category.image = req.body.image;

@@ -13,7 +13,7 @@ const {
   bulkDeleteProducts,
 } = require('../controllers/productController');
 const { protect, authorize } = require('../middlewares/authMiddleware');
-const upload = require('../middlewares/uploadMiddleware');
+const { uploadMemory } = require('../middlewares/uploadMiddleware');
 
 // Public routes
 router.get('/', getProducts);
@@ -22,8 +22,8 @@ router.get('/:id', getProductByIdOrSlug);
 router.get('/slug/:id', getProductByIdOrSlug);
 
 // Admin-only management routes
-router.post('/', protect, authorize('admin'), upload.array('images', 5), createProduct);
-router.put('/:id', protect, authorize('admin'), upload.array('images', 5), updateProduct);
+router.post('/', protect, authorize('admin'), uploadMemory.array('images', 5), createProduct);
+router.put('/:id', protect, authorize('admin'), uploadMemory.array('images', 5), updateProduct);
 router.patch('/:id/status', protect, authorize('admin'), toggleProductStatus);
 router.post('/:id/adjust-stock', protect, authorize('admin'), adjustProductStock);
 router.get('/:id/stock-history', protect, authorize('admin'), getProductStockHistory);

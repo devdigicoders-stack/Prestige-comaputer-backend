@@ -10,7 +10,7 @@ const {
   deleteFlyer,
 } = require('../controllers/flyerController');
 const { protect, authorize } = require('../middlewares/authMiddleware');
-const upload = require('../middlewares/uploadMiddleware');
+const { uploadMemory } = require('../middlewares/uploadMiddleware');
 
 // Public flyer endpoints
 router.get('/', getFlyers);
@@ -21,7 +21,7 @@ router.post(
   '/',
   protect,
   authorize('admin', 'manager'),
-  upload.single('coverImage'),
+  uploadMemory.single('coverImage'),
   createFlyer
 );
 
@@ -29,7 +29,7 @@ router.put(
   '/:id',
   protect,
   authorize('admin', 'manager'),
-  upload.single('coverImage'),
+  uploadMemory.single('coverImage'),
   updateFlyer
 );
 
