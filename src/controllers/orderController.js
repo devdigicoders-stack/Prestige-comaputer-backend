@@ -495,15 +495,19 @@ const createOrder = asyncHandler(async (req, res) => {
     session.endSession();
   }
 
+  // Fire-and-forget confirmation email & push notifications so checkout responds immediately
   const emailPayload = buildOrderEmail(order, false);
-  await sendEmail({
-    to: customerInfo.email,
-    subject: emailPayload.subject,
-    text: emailPayload.text,
+  Promise.allSettled([
+    sendEmail({
+      to: customerInfo.email,
+      subject: emailPayload.subject,
+      text: emailPayload.text,
+    }),
+    createOrderNotification(order, order.orderStatus || 'Confirmed', true),
+    createAdminNewOrderNotification(order),
+  ]).catch((bgErr) => {
+    console.warn('Background order notification error:', bgErr?.message || bgErr);
   });
-
-  await createOrderNotification(order, order.orderStatus || 'Confirmed', true);
-  await createAdminNewOrderNotification(order);
 
   return ApiResponse.created(res, order, 'Order placed successfully');
 });
