@@ -11,6 +11,48 @@ const ALLOWED_OFFER_CATEGORIES = {
   business: 'Business',
 };
 
+const OFFER_PDF_CACHE_DIR = path.join(__dirname, '../../uploads/offers');
+const activePdfCacheDownloads = new Map();
+
+const getCachedOfferPdfPath = (slug, gridFsFileId) => {
+  if (!slug || !gridFsFileId) return null;
+  return path.join(OFFER_PDF_CACHE_DIR, `cache-${slug}-${String(gridFsFileId)}.pdf`);
+};
+
+const ensureOfferPdfCachedOnDisk = async (slug, gridFsFileId) => {
+  const cachePath = getCachedOfferPdfPath(slug, gridFsFileId);
+  if (!cachePath) return null;
+  if (fs.existsSync(cachePath)) return cachePath;
+
+  if (activePdfCacheDownloads.has(cachePath)) {
+    return activePdfCacheDownloads.get(cachePath);
+  }
+
+  const downloadPromise = (async () => {
+    fs.mkdirSync(OFFER_PDF_CACHE_DIR, { recursive: true });
+    const tempPath = `${cachePath}.tmp-${Date.now()}`;
+    const bucket = getOfferPdfBucket();
+    const fileId = new mongoose.Types.ObjectId(gridFsFileId);
+
+    await new Promise((resolve, reject) => {
+      const readStream = bucket.openDownloadStream(fileId);
+      const writeStream = fs.createWriteStream(tempPath);
+      readStream.on('error', reject);
+      writeStream.on('error', reject);
+      writeStream.on('finish', resolve);
+      readStream.pipe(writeStream);
+    });
+
+    fs.renameSync(tempPath, cachePath);
+    return cachePath;
+  })().finally(() => {
+    activePdfCacheDownloads.delete(cachePath);
+  });
+
+  activePdfCacheDownloads.set(cachePath, downloadPromise);
+  return downloadPromise;
+};
+
 const getOfferPdfBucket = () => {
   const db = mongoose.connection.db;
   if (!db) {
@@ -227,12 +269,26 @@ const uploadOfferPdf = async (req, res) => {
 const streamOfferPdf = async (req, res) => {
   try {
     const slug = String(req.params.categorySlug || '').toLowerCase().trim();
-    const doc = await CategoryOfferPdf.findOne({ categorySlug: slug });
+    const doc = await CategoryOfferPdf.findOne({ categorySlug: slug }).lean();
     if (!doc) {
       return res.status(404).json({ success: false, message: 'Offer PDF not found.' });
     }
 
+    const safeName = String(doc.fileName || `${slug}.pdf`).replace(/["\r\n]/g, '');
+
     if (doc.gridFsFileId) {
+      try {
+        const cachedPath = await ensureOfferPdfCachedOnDisk(slug, doc.gridFsFileId);
+        if (cachedPath && fs.existsSync(cachedPath)) {
+          res.setHeader('Content-Type', 'application/pdf');
+          res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+          return res.sendFile(cachedPath);
+        }
+      } catch (cacheErr) {
+        console.warn('Offer PDF disk cache fallback to GridFS stream:', cacheErr.message);
+      }
+
       const bucket = getOfferPdfBucket();
       const fileId = new mongoose.Types.ObjectId(doc.gridFsFileId);
       const files = await bucket.find({ _id: fileId }).toArray();
@@ -242,7 +298,6 @@ const streamOfferPdf = async (req, res) => {
 
       const fileInfo = files[0];
       const totalSize = Number(fileInfo.length || 0);
-      const safeName = String(doc.fileName || `${slug}.pdf`).replace(/["\r\n]/g, '');
 
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Accept-Ranges', 'bytes');

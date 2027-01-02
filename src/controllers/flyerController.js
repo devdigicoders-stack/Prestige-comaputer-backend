@@ -105,11 +105,10 @@ const getFlyers = asyncHandler(async (req, res) => {
     query.$and = query.$and ? [...query.$and, searchPredicate] : [searchPredicate];
   }
 
-  const flyers = await Flyer.find(query).sort({ sortOrder: 1, createdAt: -1 });
+  const flyers = await Flyer.find(query).sort({ sortOrder: 1, createdAt: -1 }).lean();
 
   const now = new Date();
-  const formattedFlyers = flyers.map((f) => {
-    const doc = f.toObject ? f.toObject() : { ...f };
+  const formattedFlyers = flyers.map((doc) => {
     if (doc.isBanner) {
       return {
         ...doc,
@@ -143,12 +142,11 @@ const getFlyers = asyncHandler(async (req, res) => {
  * @access  Public
  */
 const getFlyerById = asyncHandler(async (req, res) => {
-  const flyer = await Flyer.findById(req.params.id);
-  if (!flyer) {
+  const doc = await Flyer.findById(req.params.id).lean();
+  if (!doc) {
     throw new ApiError(404, 'Flyer not found');
   }
 
-  const doc = flyer.toObject ? flyer.toObject() : { ...flyer };
   const now = new Date();
   const validUntilDate = doc.validUntil ? new Date(doc.validUntil) : null;
   const validFromDate = doc.validFrom ? new Date(doc.validFrom) : null;
@@ -165,11 +163,39 @@ const getFlyerById = asyncHandler(async (req, res) => {
     ? Math.ceil((validUntilDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
     : null;
 
+  let products;
+  if (req.query.includeProducts === 'true') {
+    const productFilter = {
+      status: 'Active',
+      stock: { $gt: 0 },
+      type: { $ne: 'Rent Only' },
+    };
+
+    if (Array.isArray(doc.productSkus) && doc.productSkus.length > 0) {
+      productFilter.sku = { $in: doc.productSkus };
+    } else if (doc.categorySlug && doc.categorySlug !== 'all' && doc.categorySlug !== 'banner') {
+      productFilter.categorySlug = doc.categorySlug.toLowerCase();
+    }
+
+    const matchedProducts = await Product.find(productFilter)
+      .select('name title slug sku price originalPrice comparePrice stock inStock status category categorySlug brand image images isFeatured')
+      .limit(48)
+      .lean();
+
+    if (Array.isArray(doc.productSkus) && doc.productSkus.length > 0) {
+      const bySku = new Map(matchedProducts.map((p) => [p.sku, p]));
+      products = doc.productSkus.map((sku) => bySku.get(sku)).filter(Boolean);
+    } else {
+      products = matchedProducts;
+    }
+  }
+
   return res.status(200).json(
     new ApiResponse(200, {
       ...doc,
       isExpired,
       daysLeft,
+      ...(products !== undefined ? { products } : {}),
     }, 'Flyer details retrieved')
   );
 });
